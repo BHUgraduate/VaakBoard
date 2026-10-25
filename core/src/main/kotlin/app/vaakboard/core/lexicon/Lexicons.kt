@@ -13,7 +13,7 @@ class Lexicons(
                 hindi = Lexicon.merge("hindi", Lexicon.fromResource("hindi", "lexicon/hindi.tsv"), Lexicon.fromResource("hindi-verbs", "lexicon/hindi_verbs.tsv"), Lexicon.fromResource("hindi-more", "lexicon/hindi_more.tsv")),
                 sanskrit = Lexicon.fromResource("sanskrit", "lexicon/sanskrit.tsv"),
                 names = Lexicon.fromResource("names", "lexicon/names.tsv"),
-                english = Lexicon.fromResource("english", "lexicon/english.tsv"),
+                english = Lexicon.fromResource("english", "lexicon/english.tsv", romanIndex = false),
             )
         }
     }

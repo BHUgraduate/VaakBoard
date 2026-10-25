@@ -1,0 +1,103 @@
+# VaakBoard — वाक् → विचार → लेखन
+
+**The keyboard for writing Hindi and Sanskrit naturally.** Type the way you already do — `namaste mera naam abhishek hai`,
+`saṃskṛtam`, `shaanti`, `jnanam` — and get correct Devanagari. Switch to IAST for scholarly text. Mix in English without
+fighting the keyboard. Nothing you type ever leaves your device.
+
+> **Status: v0.1 — a tested engine and a complete-but-never-run Android shell.**
+> The typing engine (`core/`) is finished, has 140 automated tests, and was exercised keystroke-by-keystroke on realistic text.
+> The Android app (`android/`) is written and type-checks against the Android 15 API, but **has not been built into an APK or run on a
+> device or emulator** — the environment it was written in cannot reach Google's Android SDK. There is no iOS app yet. Read
+> [What is and isn't verified](#what-is-and-isnt-verified) before trusting any claim in this file.
+
+## What it does
+
+| | |
+|---|---|
+| **Latin → Devanagari** | Lenient: `shanti`, `shaanti`, `śānti`, `shānti` all give शान्ति/शांति. No scheme to memorise. |
+| **Hindi / Hinglish aware** | Schwa deletion in verbs (`karna`→करना, `lagta`→लगता), nasal endings (`hain`→हैं, `doston`→दोस्तों), final-ā (`mera`→मेरा). |
+| **Sanskrit** | Strict mode: virama on final consonants, visarga (`ramah`→रामः), ṛ between consonants (`krta`→कृत), anusvara before sibilants, `jñ`, `kṣ`, conjuncts. |
+| **IAST** | First-class: every IAST letter on its own layer *and* long-press on the Latin keys; an IAST **output** mode (`samskrtam`→saṃskṛtam). |
+| **Five input modes** | Hindi · Sanskrit · English · IAST · Devanagari (standard InScript). One tap or swipe on the language key to switch. |
+| **Mixed typing** | `aaj I am studying Sanskrit grammar.` → आज I am studying Sanskrit grammar. English stays English; e-mails and URLs are restored to Latin automatically. |
+| **Prediction** | Pluggable sources: n-gram, known phrases/verses, Sanskrit case/verb grammar, compound completion, personal vocabulary. `रामः` → `वनं` → `गच्छति`. |
+| **Autocorrect that does little** | Never touches dictionary words, compounds, names, Vedic marks or long words. Ambiguous fixes are skipped. Backspace undoes any correction and teaches it to leave the word alone. |
+| **Gestures** | Slide on space to move the cursor · slide left on ⌫ to delete words · hold ⌫ to repeat (then word-wise) · slide on 🌐 to change language · long-press with magnifier for IAST/alternates · double-space → । |
+| **Layers & panels** | Letters, numbers, symbols, IAST, InScript · emoji, ~200 scholarly symbols (Vedic accents, IPA, Greek, math, arrows, currency, sub/superscripts), clipboard history. |
+| **Phone → tablet** | Adaptive geometry: one-handed, key-width caps and centring on tablets, optional split on landscape tablets, font-scale aware. |
+| **Voice** | Hands off to the device's speech recogniser. Honest about Sanskrit: if the device has no Sanskrit recogniser it says so and dictates in Hindi. |
+| **Privacy** | No INTERNET permission. Password/e-mail/URL/number fields get a plain keyboard with no learning. No backups. See [docs/PRIVACY.md](docs/PRIVACY.md). |
+
+## Repository layout
+
+```
+core/       Pure Kotlin/JVM. All typing intelligence. No Android imports. 140 tests. This is the product.
+android/    Thin Android IME shell: InputMethodService, canvas keyboard view, panels, settings/onboarding.
+docs/       Architecture, transliteration & Unicode decisions, privacy, dictionaries, testing, roadmap.
+tools/      gen_hindi_verbs.py — generates the Hindi verb-inflection lexicon.
+```
+
+`core` is deliberately platform-free so the identical engine can be reused by an iOS keyboard extension (via Kotlin
+Multiplatform or a Swift port) — see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Build and test
+
+```bash
+# the engine (needs JDK 17+; tested with 21)
+gradle :core:test
+
+# the Android app (needs the Android SDK, JDK 17) — NOT yet verified end to end
+cd android && gradle :app:assembleDebug
+```
+
+CI (`.github/workflows/ci.yml`) runs both. The Android job is the first real build of that module: expect to fix small
+problems the first time it runs (resource linking and manifest merging are the parts no one has exercised).
+
+## What is and isn't verified
+
+Verified by automated tests on the JVM (`gradle :core:test`, 140 tests):
+
+* ~1,500 generated consonant×vowel and consonant×consonant transliteration cases against an independent oracle; ~90 hand-written
+  spellings; every bundled word round-trips Devanagari→IAST→Devanagari; spelling variants converge on one key.
+* The full `InputSession` against a faithful fake editor: composing, commit, undo-on-backspace, selection, multiline, Enter, cursor
+  moves, password/e-mail/URL/number fields, incognito, host failure (the session never throws and never loses typed text).
+* 29 realistic typed scenarios (Hindi, Gītā verses, mantras, IAST, mixed language, URLs, e-mails, numbers, emoji) with reviewed expected output.
+* Layout geometry on 12 device sizes × 3 font scales × every layer × all hand modes (>3,000 combinations): keys stay in the window,
+  never overlap, never shrink below minimum sizes. Gesture state machines under a fake clock. Theme contrast (WCAG).
+* Latency on the JVM (this sandbox, 4 cores): median keystroke **0.06 ms**, p99 **0.47 ms**; suggestion strip median 0.1 ms; cold
+  dictionary load ≈ 0.2–0.5 s. **These are not phone numbers** — see [docs/TESTING.md](docs/TESTING.md).
+
+Verified less strongly:
+
+* The Android module **type-checks** against Android 15's framework API (using stubs for three AndroidX classes). That catches API
+  misuse; it does not prove the app installs, renders, or behaves. Nobody has seen it on a screen.
+
+**Not verified at all** (needs a device): behaviour in WhatsApp, Gmail, Chrome, Google Docs, Instagram, Telegram, Microsoft apps;
+TalkBack; haptics; real-device latency, memory and battery; font rendering of conjuncts and Vedic marks across OEM fonts;
+the voice hand-off. [docs/TESTING.md](docs/TESTING.md) contains the compatibility checklist to run before any release.
+
+## Known platform limitations (and what VaakBoard does instead)
+
+* **No Sanskrit speech recognition** in mainstream recognisers → falls back to Hindi and tells the user.
+* **Fonts**: a keyboard emits Unicode, never fonts; the host app picks the font. Rare Vedic marks may show as boxes in apps
+  whose font lacks them — nothing a keyboard can fix. VaakBoard emits only canonical, valid sequences (tested).
+* **Floating keyboard**: Android does not let an IME window float. Split layout on landscape tablets is supported; floating is not.
+* **GIF search** is intentionally absent: it requires sending queries to a server.
+* **Clipboard**: Android only lets the active keyboard read the clipboard; history is opt-in, in-memory, expiring, and skips sensitive clips.
+* **Hardware keyboards**: basic printing keys, Space, Enter, Backspace; no shortcuts yet.
+* **iOS**: not built. Apple's keyboard extensions have extra restrictions (no microphone, Full Access needed for clipboard).
+* **Word lists are small seeds** (≈2,100 Hindi incl. generated inflections, ≈420 Sanskrit, ≈130 names). Out-of-dictionary words still
+  transliterate by rule; prediction quality is bounded by the corpus. See [docs/DICTIONARIES.md](docs/DICTIONARIES.md).
+* **Sanskrit grammar**: case/verb tendencies are a heuristic over endings; there is no sandhi engine. ashtadhyayi.com was suggested as a
+  reference but was not reachable from the build environment, so it was not used (see roadmap).
+
+## Documentation
+
+* [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — modules, data flow, how to plug in a better model
+* [docs/TRANSLITERATION.md](docs/TRANSLITERATION.md) — the rules, the decisions behind them, Unicode behaviour
+* [docs/PRIVACY.md](docs/PRIVACY.md) — threat model and exactly what is stored
+* [docs/DICTIONARIES.md](docs/DICTIONARIES.md) — data sources, licences, formats, how to extend
+* [docs/TESTING.md](docs/TESTING.md) — what the tests cover, performance, manual compatibility matrix
+* [docs/ROADMAP.md](docs/ROADMAP.md) — what is next, in priority order
+
+No licence has been chosen for this repository yet; `NOTICE` lists third-party data. Pick a licence before accepting contributions.

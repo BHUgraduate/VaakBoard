@@ -30,6 +30,7 @@ class PickerPanel(context: Context) : LinearLayout(context) {
         fun onInsert(text: String)
         fun onBackspace()
         fun onClose()
+        fun onSwitchPanel(panel: Panel)
         fun onPaste(text: String)
         fun onPin(text: String, pinned: Boolean)
     }
@@ -184,6 +185,12 @@ class PickerPanel(context: Context) : LinearLayout(context) {
             text = "ABC"; textSize = 16f; setTextColor(palette.label); setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
             setOnClickListener { listener?.onClose() }; contentDescription = "Back to letters"
         }, LayoutParams((72 * d).toInt(), LayoutParams.MATCH_PARENT))
+        for ((label, target, desc) in listOf(Triple("☺", Panel.EMOJI, "Emoji"), Triple("Ω", Panel.SYMBOL_PICKER, "Symbols"), Triple("📋", Panel.CLIPBOARD, "Clipboard"))) {
+            addView(TextView(context).apply {
+                text = label; textSize = 20f; setTextColor(palette.secondaryLabel); gravity = Gravity.CENTER
+                setOnClickListener { listener?.onSwitchPanel(target) }; contentDescription = desc
+            }, LayoutParams((56 * d).toInt(), LayoutParams.MATCH_PARENT))
+        }
         addView(View(context), LayoutParams(0, 1, 1f))
         addView(TextView(context).apply {
             text = "⌫"; textSize = 20f; setTextColor(palette.label); gravity = Gravity.CENTER

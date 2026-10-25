@@ -24,7 +24,7 @@ data class LexMatch(val entry: LexEntry, val distance: Double)
  * Designed so that a 100k-word dictionary loads in well under a second; the seed lists shipped in the
  * repository are small and meant to be replaced or extended (see docs/DICTIONARIES.md).
  */
-class Lexicon(val name: String, entries: List<LexEntry>) {
+class Lexicon(val name: String, entries: List<LexEntry>, indexRoman: Boolean = true) {
     val size: Int get() = all.size
     private val all: List<LexEntry> = entries
     private val byWord = HashMap<String, LexEntry>(entries.size * 2)
@@ -37,7 +37,7 @@ class Lexicon(val name: String, entries: List<LexEntry>) {
             val prev = byWord[e.word]
             if (prev == null || prev.freq < e.freq) byWord[e.word] = e
             sorted[e.word] = byWord.getValue(e.word)
-            for (k in deleteVariants(e.coarse)) deleteIndex.getOrPut(k) { ArrayList(2) }.add(e)
+            if (indexRoman) for (k in deleteVariants(e.coarse)) deleteIndex.getOrPut(k) { ArrayList(2) }.add(e)
         }
     }
 
@@ -90,14 +90,15 @@ class Lexicon(val name: String, entries: List<LexEntry>) {
             return out
         }
 
-        fun entry(word: String, freq: Int, tags: Set<String> = emptySet()): LexEntry {
+        fun entry(word: String, freq: Int, tags: Set<String> = emptySet(), fold: Boolean = true): LexEntry {
             val w = UnicodeText.normalize(word)
+            if (!fold) return LexEntry(w, freq, tags, "", "")
             val fine = RomanFold.fine(w)
             return LexEntry(w, freq, tags, fine, RomanFold.coarse(fine))
         }
 
         /** TSV: `word<TAB>frequency<TAB>tag,tag`. `#` starts a comment. Frequency and tags are optional. */
-        fun parseTsv(name: String, text: String): Lexicon {
+        fun parseTsv(name: String, text: String, romanIndex: Boolean = true): Lexicon {
             val list = ArrayList<LexEntry>()
             for (raw in text.lineSequence()) {
                 val line = raw.trim()
@@ -105,9 +106,9 @@ class Lexicon(val name: String, entries: List<LexEntry>) {
                 val parts = line.split('\t')
                 val freq = parts.getOrNull(1)?.trim()?.toIntOrNull() ?: 1
                 val tags = parts.getOrNull(2)?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }?.toSet() ?: emptySet()
-                list += entry(parts[0].trim(), freq, tags)
+                list += entry(parts[0].trim(), freq, tags, fold = romanIndex)
             }
-            return Lexicon(name, list)
+            return Lexicon(name, list, indexRoman = romanIndex)
         }
 
         /** Merge lists; when a word appears twice the higher frequency wins. */
@@ -117,9 +118,10 @@ class Lexicon(val name: String, entries: List<LexEntry>) {
             return Lexicon(name, best.values.toList())
         }
 
-        fun fromResource(name: String, path: String, loader: ClassLoader = Lexicon::class.java.classLoader): Lexicon {
+        /** @param romanIndex false for word lists that are only looked up by exact word or prefix (English). */
+        fun fromResource(name: String, path: String, loader: ClassLoader = Lexicon::class.java.classLoader, romanIndex: Boolean = true): Lexicon {
             val text = loader.getResourceAsStream(path)?.use { String(it.readBytes(), Charsets.UTF_8) } ?: ""
-            return parseTsv(name, text)
+            return parseTsv(name, text, romanIndex)
         }
     }
 }

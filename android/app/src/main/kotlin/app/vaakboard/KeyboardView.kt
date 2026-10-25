@@ -125,7 +125,9 @@ class KeyboardView(context: Context) : View(context) {
         text.typeface = Typeface.DEFAULT
         val items = strip.take(4)
         if (items.isEmpty()) {
-            tip?.let { text.color = p.secondaryLabel; canvas.drawText(it, width / 2f, h / 2f + text.textSize * 0.35f, text) }
+            tip?.let { text.color = p.secondaryLabel; canvas.drawText(fit(it, width - 2 * MIC_WIDTH_DP * d, text), width / 2f, h / 2f + text.textSize * 0.35f, text) }
+            text.color = p.label; text.textSize = h * 0.5f
+            canvas.drawText("🎤", width - MIC_WIDTH_DP * d / 2f, h / 2f + text.textSize * 0.35f, text)
             return
         }
         val slot = width / items.size.toFloat()
@@ -205,7 +207,9 @@ class KeyboardView(context: Context) : View(context) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val i = e.actionIndex; val id = e.getPointerId(i)
                 val x = e.getX(i) / d; val y = e.getY(i) / d
-                if (y < lay.stripHeightDp) { stripPointer = id; stripDownIndex = stripIndexAt(x); return true }
+                if (y < lay.stripHeightDp) {
+                    stripPointer = id; stripDownIndex = if (strip.isEmpty() && x > width / d - MIC_WIDTH_DP) MIC_INDEX else stripIndexAt(x); return true
+                }
                 parent?.requestDisallowInterceptTouchEvent(true)
                 val c = KeyGestureController({ layout!! }, { listener?.modeLabels().orEmpty() }, gestureConfig)
                 controllers.put(id, c)
@@ -229,7 +233,8 @@ class KeyboardView(context: Context) : View(context) {
                 val i = e.actionIndex; val id = e.getPointerId(i)
                 val x = e.getX(i) / d; val y = e.getY(i) / d
                 if (id == stripPointer) {
-                    if (y < lay.stripHeightDp && stripIndexAt(x) == stripDownIndex && stripDownIndex >= 0) strip.getOrNull(stripDownIndex)?.let { listener?.onStripPick(it) }
+                    if (y < lay.stripHeightDp && stripDownIndex == MIC_INDEX && x > width / d - MIC_WIDTH_DP) listener?.onOutputs(listOf(GestureOutput.Press(KeyAction.Voice)))
+                    else if (y < lay.stripHeightDp && stripIndexAt(x) == stripDownIndex && stripDownIndex >= 0) strip.getOrNull(stripDownIndex)?.let { listener?.onStripPick(it) }
                     stripPointer = -1; stripDownIndex = -1
                 } else {
                     controllers.get(id)?.let { dispatch(it.up(x, y, e.eventTime)) }
@@ -245,6 +250,8 @@ class KeyboardView(context: Context) : View(context) {
         }
         return true
     }
+
+    private companion object { const val MIC_WIDTH_DP = 52f; const val MIC_INDEX = -2 }
 
     private fun stripIndexAt(xDp: Float): Int {
         val n = min(strip.size, 4); if (n == 0) return -1
@@ -269,10 +276,14 @@ class KeyboardView(context: Context) : View(context) {
 
     private fun a11yHelper() = object : ExploreByTouchHelper(this) {
         private val stripBase = 10_000
+        private val MIC_ID = 20_000
         override fun getVirtualViewAt(x: Float, y: Float): Int {
             val lay = layout ?: return INVALID_ID
             val xd = x / d; val yd = y / d
-            if (yd < lay.stripHeightDp) return stripIndexAt(xd).takeIf { it >= 0 }?.let { stripBase + it } ?: INVALID_ID
+            if (yd < lay.stripHeightDp) {
+                if (strip.isEmpty()) return if (xd > width / d - MIC_WIDTH_DP) MIC_ID else INVALID_ID
+                return stripIndexAt(xd).takeIf { it >= 0 }?.let { stripBase + it } ?: INVALID_ID
+            }
             val k = lay.keys.indexOfFirst { it.rect.contains(xd, yd) }
             return if (k >= 0) k else INVALID_ID
         }
@@ -280,13 +291,17 @@ class KeyboardView(context: Context) : View(context) {
         override fun getVisibleVirtualViews(ids: MutableList<Int>) {
             val lay = layout ?: return
             for (i in 0 until min(strip.size, 4)) ids.add(stripBase + i)
+            if (strip.isEmpty()) ids.add(MIC_ID)
             for (i in lay.keys.indices) ids.add(i)
         }
 
         override fun onPopulateNodeForVirtualView(id: Int, node: AccessibilityNodeInfoCompat) {
             val lay = layout
             if (lay == null) { node.contentDescription = ""; node.setBoundsInParent(android.graphics.Rect(0, 0, 1, 1)); return }
-            if (id >= stripBase) {
+            if (id == MIC_ID) {
+                node.contentDescription = "Voice typing"
+                node.setBoundsInParent(android.graphics.Rect((width - MIC_WIDTH_DP * d).toInt(), 0, width, (lay.stripHeightDp * d).toInt()))
+            } else if (id >= stripBase) {
                 val item = strip.getOrNull(id - stripBase)
                 val n = min(strip.size, 4).coerceAtLeast(1)
                 val slot = (width / n.toFloat()).toInt()
@@ -303,7 +318,8 @@ class KeyboardView(context: Context) : View(context) {
 
         override fun onPerformActionForVirtualView(id: Int, action: Int, args: android.os.Bundle?): Boolean {
             if (action != AccessibilityNodeInfoCompat.ACTION_CLICK) return false
-            if (id >= stripBase) strip.getOrNull(id - stripBase)?.let { listener?.onStripPick(it) }
+            if (id == MIC_ID) listener?.onOutputs(listOf(GestureOutput.Press(KeyAction.Voice)))
+            else if (id >= stripBase) strip.getOrNull(id - stripBase)?.let { listener?.onStripPick(it) }
             else layout?.keys?.getOrNull(id)?.let { listener?.onOutputs(listOf(GestureOutput.Press(it.def.action))) }
             return true
         }

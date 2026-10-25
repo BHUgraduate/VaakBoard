@@ -5,7 +5,12 @@ import app.vaakboard.core.privacy.FieldKind
 import app.vaakboard.core.session.InputMode
 
 /** What the focused field needs from the keyboard beyond letters: an "@" or "/" key, and the right Enter label. */
-data class FieldLayoutContext(val field: FieldKind = FieldKind.TEXT, val enter: EnterAction = EnterAction.RETURN) {
+data class FieldLayoutContext(
+    val field: FieldKind = FieldKind.TEXT,
+    val enter: EnterAction = EnterAction.RETURN,
+    /** Scholar mode: a key on the bottom row opens the IAST layer (ā ī ū ṛ ṝ ḷ ḹ ṅ ñ ṭ ḍ ṇ ś ṣ ṃ ḥ). */
+    val scholar: Boolean = false,
+) {
     val enterLabel: String get() = when (enter) {
         EnterAction.RETURN -> "↵"; EnterAction.GO -> "Go"; EnterAction.SEARCH -> "Search"
         EnterAction.SEND -> "Send"; EnterAction.NEXT -> "Next"; EnterAction.DONE -> "Done"
@@ -49,11 +54,15 @@ object Layouts {
         else if (fc.field == FieldKind.URL) KeyDef("slash", "/", KeyAction.Text("/"), 1f, KeyStyle.LETTER, listOf(".com", ".in", ".org", ":", "-", "_", "?", "&", "="), a11yLabel = "Slash")
         else if (indic) KeyDef("danda", "।", KeyAction.Text("।"), 1f, KeyStyle.LETTER, listOf("॥", ".", ",", "?", "!", "ऽ"), a11yLabel = "Danda")
         else KeyDef("period", ".", KeyAction.Text("."), 1f, KeyStyle.LETTER, listOf(",", "?", "!", "'", "\"", ":", ";", "-"))
+        val scholarKey = if (fc.scholar && fc.field in setOf(FieldKind.TEXT, FieldKind.MULTILINE, FieldKind.SEARCH))
+            listOf(fn("iast", "ā", KeyAction.GoLayer(Layer.IAST), 1f, "IAST letters"))
+        else emptyList()
         return RowDef(listOf(
             fn("layer", goLabel, KeyAction.GoLayer(goLayer), 1.4f, goA11y),
             fn("mode", mode.nativeLabel.take(2), KeyAction.ModeSwitch, 1.2f, "Switch language. Current: ${mode.label}"),
-            fn("emoji", "☺", KeyAction.GoPanel(Panel.EMOJI), 1f, "Emoji and symbols"),
-            KeyDef("space", mode.nativeLabel, KeyAction.Space, 4f, KeyStyle.SPACE, a11yLabel = "Space"),
+            fn("emoji", "☺", KeyAction.GoPanel(Panel.EMOJI), 1f, "Emoji, symbols and clipboard"),
+        ) + scholarKey + listOf(
+            KeyDef("space", mode.nativeLabel, KeyAction.Space, if (scholarKey.isEmpty()) 4f else 3f, KeyStyle.SPACE, a11yLabel = "Space"),
             punct,
             KeyDef("enter", fc.enterLabel, KeyAction.Enter, if (fc.enter == EnterAction.RETURN) 1.6f else 2.0f, KeyStyle.PRIMARY_ACTION, a11yLabel = fc.enterA11y),
         ))

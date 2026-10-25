@@ -103,7 +103,7 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
         val kind = attribute?.let { FieldKindMapper.fieldKind(it.inputType, it.imeOptions) } ?: FieldKind.NO_SUGGESTIONS
         session.fieldKind = kind
         session.incognito = attribute?.let { FieldKindMapper.isIncognito(it.imeOptions) } ?: false
-        fieldCtx = FieldLayoutContext(kind, attribute?.let { FieldKindMapper.enterAction(it.imeOptions) } ?: app.vaakboard.core.privacy.EnterAction.RETURN)
+        fieldCtx = FieldLayoutContext(kind, attribute?.let { FieldKindMapper.enterAction(it.imeOptions) } ?: app.vaakboard.core.privacy.EnterAction.RETURN, settings.scholarMode)
         // Number and phone fields open on the numbers layer; everything else on letters.
         layer = if (kind == FieldKind.NUMBER || kind == FieldKind.PHONE) Layer.NUMBERS else defaultLayer()
         panel = Panel.NONE
@@ -251,6 +251,7 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
             smartDanda = settings.smartDanda; devanagariDigits = settings.devanagariDigits
         }
         session.autoCapitalize = settings.autoCapitalize
+        fieldCtx = fieldCtx.copy(scholar = settings.scholarMode)
         clipboard.enabled = settings.clipboardHistory; clipboard.ttlMs = settings.clipboardMinutes * 60_000L
     }
 
@@ -295,6 +296,7 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
     }
     override fun onBackspace() { session.onBackspace() }
     override fun onClose() = closePanel()
+    override fun onSwitchPanel(panel: Panel) = showPanel(panel)
     override fun onPaste(text: String) { session.insert(text); closePanel() }
     override fun onPin(text: String, pinned: Boolean) {
         clipboard.pin(text, pinned); store.savePinnedClips(clipboard.pinnedTexts())
@@ -340,7 +342,7 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
         try {
             sendOrderedBroadcast(android.speech.RecognizerIntent.getVoiceDetailsIntent(this), null, object : BroadcastReceiver() {
                 override fun onReceive(c: Context, i: Intent) {
-                    resultExtras?.getStringArrayList(android.speech.RecognizerIntent.EXTRA_SUPPORTED_LANGUAGES)?.let { voiceLocales = it.toSet() }
+                    getResultExtras(false)?.getStringArrayList(android.speech.RecognizerIntent.EXTRA_SUPPORTED_LANGUAGES)?.let { voiceLocales = it.toSet() }
                 }
             }, null, android.app.Activity.RESULT_OK, null, null)
         } catch (_: Exception) { /* unknown stays unknown */ }

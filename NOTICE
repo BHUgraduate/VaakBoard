@@ -1,0 +1,8 @@
+VaakBoard bundles the following third-party data.
+
+English word list (core/src/main/resources/lexicon/english.tsv)
+  Derived from the npm package "popular-english-words" by Tim Koop, licensed ISC, whose words were parsed from
+  Wikipedia. Only the first 15,000 entries that are plain lowercase words were used, re-ranked by a Zipf curve.
+
+All other lexicons, corpora, and rules in this repository (Hindi, Sanskrit, names, phrases, verb paradigms) were written
+for VaakBoard. They are small seed data meant to be replaced or extended; see docs/DICTIONARIES.md.

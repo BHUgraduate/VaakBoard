@@ -9,8 +9,10 @@ enum class GClass { NOM, ACC, INS, DAT, ABL, GEN, LOC, VOC, VERB, ADV, IND, PRON
 /**
  * Cheap, dictionary-independent guess of a word's case/verb class from its ending, used only to rank
  * continuations ("a nominative is usually followed by an object or a verb"). Where the lexicon carries an
- * explicit tag, that wins. Endings are the ordinary ones taught first in any Sanskrit grammar (see the
- * Aṣṭādhyāyī-based references at ashtadhyayi.com for the full system this approximates).
+ * explicit tag, that wins. The endings are the ordinary textbook paradigms (nominative -ः, accusative -म्, instrumental
+ * -ेन, genitive -स्य, third-person verbs -ति/-न्ति …). Note: ashtadhyayi.com — the suggested Aṣṭādhyāyī reference — was
+ * not reachable from the build sandbox, so none of its content was consulted or used; a rule-based vibhakti/sandhi
+ * engine derived from the Aṣṭādhyāyī is a roadmap item (docs/ROADMAP.md).
  *
  * Known limits: ambiguity is real (nom.pl and acc.pl share forms; -े is loc.sg and nom.du…). We return a
  * distribution, not a verdict, and the ranker treats it as one weak signal among several.

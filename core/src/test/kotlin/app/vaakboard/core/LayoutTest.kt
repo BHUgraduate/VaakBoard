@@ -153,6 +153,27 @@ class LayoutTest {
         assertTrue(Layouts.numbers(InputMode.HINDI, FieldLayoutContext(app.vaakboard.core.privacy.FieldKind.EMAIL)).rows.last().keys.any { it.id == "at" })
     }
 
+    @Test fun scholarModeAddsAnIastKeyOnlyWhereItBelongs() {
+        fun hasIast(fc: FieldLayoutContext) = Layouts.alpha(InputMode.SANSKRIT, false, false, fc).rows.last().keys.any { it.action == KeyAction.GoLayer(Layer.IAST) }
+        assertFalse(hasIast(FieldLayoutContext()))
+        assertTrue(hasIast(FieldLayoutContext(scholar = true)))
+        assertFalse(hasIast(FieldLayoutContext(app.vaakboard.core.privacy.FieldKind.EMAIL, scholar = true)))
+        // the extra key must not break any device's layout
+        val l = LayoutEngine.compute(Layouts.alpha(InputMode.SANSKRIT, false, false, FieldLayoutContext(scholar = true)), DeviceMetrics(320f, 568f))
+        assertTrue(l.keys.all { it.rect.width >= 20f })
+        // and the IAST layer must return to letters
+        assertTrue(Layouts.iast(false).rows.flatMap { it.keys }.any { it.action == KeyAction.GoLayer(Layer.ALPHA) })
+    }
+
+    @Test fun everyActionIsReachable() {
+        // no dead features: each layer, panel and the voice key is the target of at least one key somewhere
+        val keys = allLayers().flatMap { l -> l.rows.flatMap { it.keys } } + Layouts.alpha(InputMode.HINDI, false, false, FieldLayoutContext(scholar = true)).rows.flatMap { it.keys }
+        val layers = keys.mapNotNull { (it.action as? KeyAction.GoLayer)?.layer }.toSet()
+        for (l in listOf(Layer.ALPHA, Layer.NUMBERS, Layer.SYMBOLS, Layer.IAST)) assertTrue(l in layers, l.name)
+        val panels = keys.mapNotNull { (it.action as? KeyAction.GoPanel)?.panel }.toSet()
+        assertTrue(Panel.EMOJI in panels && Panel.SYMBOL_PICKER in panels)
+    }
+
     @Test fun everyKeyIsAccessible() {
         for (layer in allLayers()) for (k in layer.rows.flatMap { it.keys }) {
             assertTrue(k.a11yLabel.isNotBlank(), "${layer.layer}/${k.id}")

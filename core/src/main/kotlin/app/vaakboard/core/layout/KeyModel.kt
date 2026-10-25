@@ -2,7 +2,7 @@ package app.vaakboard.core.layout
 
 import app.vaakboard.core.session.InputMode
 
-enum class Layer { ALPHA, NUMBERS, SYMBOLS, IAST, PUNCTUATION, INSCRIPT, INSCRIPT_SHIFT }
+enum class Layer { ALPHA, NUMBERS, SYMBOLS, IAST, INSCRIPT, INSCRIPT_SHIFT }
 
 /** Full-screen pickers shown in place of the key area (progressive disclosure: never crowd the main layer). */
 enum class Panel { NONE, EMOJI, SYMBOL_PICKER, CLIPBOARD, SETTINGS_QUICK }
