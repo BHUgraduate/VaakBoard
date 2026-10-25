@@ -22,8 +22,8 @@ fighting the keyboard. Nothing you type ever leaves your device.
 | **Mixed typing** | `aaj I am studying Sanskrit grammar.` → आज I am studying Sanskrit grammar. English stays English; e-mails and URLs are restored to Latin automatically. |
 | **Prediction** | Pluggable sources: n-gram, known phrases/verses, Sanskrit case/verb grammar, compound completion, personal vocabulary. `रामः` → `वनं` → `गच्छति`. |
 | **Autocorrect that does little** | Never touches dictionary words, compounds, names, Vedic marks or long words. Ambiguous fixes are skipped. Backspace undoes any correction and teaches it to leave the word alone. |
-| **Gestures** | Slide on space to move the cursor · slide left on ⌫ to delete words · hold ⌫ to repeat (then word-wise) · slide on 🌐 to change language · long-press with magnifier for IAST/alternates · double-space → । |
-| **Layers & panels** | Letters, numbers, symbols, IAST, InScript · emoji, ~200 scholarly symbols (Vedic accents, IPA, Greek, math, arrows, currency, sub/superscripts), clipboard history. |
+| **Gestures** | Slide on space to move the cursor · slide left on ⌫ to delete words · hold ⌫ to repeat (then word-wise) · slide on the language key to change language · long-press with magnifier for IAST/alternates · double-space → । |
+| **Layers & panels** | Letters, numbers, symbols, IAST, InScript · emoji (≈210), ≈390 scholarly symbols in 9 categories (Indic & Vedic marks, IAST/ISO letters, punctuation, currency, math, arrows, Greek, IPA, sub/superscripts), clipboard history. |
 | **Phone → tablet** | Adaptive geometry: one-handed, key-width caps and centring on tablets, optional split on landscape tablets, font-scale aware. |
 | **Voice** | Hands off to the device's speech recogniser. Honest about Sanskrit: if the device has no Sanskrit recogniser it says so and dictates in Hindi. |
 | **Privacy** | No INTERNET permission. Password/e-mail/URL/number fields get a plain keyboard with no learning. No backups. See [docs/PRIVACY.md](docs/PRIVACY.md). |
@@ -57,8 +57,8 @@ problems the first time it runs (resource linking and manifest merging are the p
 
 Verified by automated tests on the JVM (`gradle :core:test`, 140 tests):
 
-* ~1,500 generated consonant×vowel and consonant×consonant transliteration cases against an independent oracle; ~90 hand-written
-  spellings; every bundled word round-trips Devanagari→IAST→Devanagari; spelling variants converge on one key.
+* ≈1,500 generated consonant×vowel and consonant×consonant transliteration cases against an independent oracle; 49 hand-written
+  everyday spellings plus the Hindi/Sanskrit headword suites; every bundled word round-trips Devanagari→IAST→Devanagari; spelling variants converge on one key.
 * The full `InputSession` against a faithful fake editor: composing, commit, undo-on-backspace, selection, multiline, Enter, cursor
   moves, password/e-mail/URL/number fields, incognito, host failure (the session never throws and never loses typed text).
 * 29 realistic typed scenarios (Hindi, Gītā verses, mantras, IAST, mixed language, URLs, e-mails, numbers, emoji) with reviewed expected output.
@@ -67,7 +67,7 @@ Verified by automated tests on the JVM (`gradle :core:test`, 140 tests):
 * Latency on the JVM (this sandbox, 4 cores): median keystroke **0.06 ms**, p99 **0.47 ms**; suggestion strip median 0.1 ms; cold
   dictionary load ≈ 0.2–0.5 s. **These are not phone numbers** — see [docs/TESTING.md](docs/TESTING.md).
 
-Verified less strongly:
+Verified less strongly, or with a known gap:
 
 * The Android module **type-checks** against Android 15's framework API (using stubs for three AndroidX classes). That catches API
   misuse; it does not prove the app installs, renders, or behaves. Nobody has seen it on a screen.
@@ -84,9 +84,10 @@ the voice hand-off. [docs/TESTING.md](docs/TESTING.md) contains the compatibilit
 * **Floating keyboard**: Android does not let an IME window float. Split layout on landscape tablets is supported; floating is not.
 * **GIF search** is intentionally absent: it requires sending queries to a server.
 * **Clipboard**: Android only lets the active keyboard read the clipboard; history is opt-in, in-memory, expiring, and skips sensitive clips.
+* **InScript** table was written from memory of the government-standard layout; compare it against the official chart before relying on it.
 * **Hardware keyboards**: basic printing keys, Space, Enter, Backspace; no shortcuts yet.
 * **iOS**: not built. Apple's keyboard extensions have extra restrictions (no microphone, Full Access needed for clipboard).
-* **Word lists are small seeds** (≈2,100 Hindi incl. generated inflections, ≈420 Sanskrit, ≈130 names). Out-of-dictionary words still
+* **Word lists are small seeds** (≈2,100 Hindi of which ≈1,650 are generated verb inflections, ≈420 Sanskrit, ≈130 names, 15,000 English). Out-of-dictionary words still
   transliterate by rule; prediction quality is bounded by the corpus. See [docs/DICTIONARIES.md](docs/DICTIONARIES.md).
 * **Sanskrit grammar**: case/verb tendencies are a heuristic over endings; there is no sandhi engine. ashtadhyayi.com was suggested as a
   reference but was not reachable from the build environment, so it was not used (see roadmap).

@@ -31,6 +31,10 @@ Lexicon lookup does not compare spellings; it compares **folded keys** — lengt
 deletion (SymSpell-style) and then re-scored by a weighted edit distance in which schwa and `h` are cheap to drop (Hindi: 0.15,
 Sanskrit: 0.35) and a↔e is cheap (`rehna`/`rahna`).
 
+## InScript
+The on-screen and hardware Devanagari layout follows the standard INSCRIPT arrangement, entered from memory of the official chart; it has not been
+compared against the standard, and the on-screen version omits `, .` (reachable from the punctuation key and the number layer).
+
 ## Unicode output rules
 * All output is **NFC**. Nukta letters are **base + U+093C** (क़ = क + ़), never the precomposed U+0958–095F compatibility forms.
 * Conjuncts are written as consonant + **virama** + consonant (U+094D); rendering them as ligatures is the font's job.

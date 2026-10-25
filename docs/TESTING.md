@@ -7,7 +7,7 @@ gradle :core:test          # 140 tests, ≈30 s
 ## What the automated suites cover (all in `core/src/test`)
 | suite | what it proves |
 |---|---|
-| `TransliterationMatrixTest` | every IAST consonant × every vowel sign (462) and every consonant pair (>1,000) against an independent oracle; ~90 spellings; finals; nukta; decomposed input |
+| `TransliterationMatrixTest` | every IAST consonant × every vowel sign (462) and every consonant pair (>1,000) against an independent oracle; 49 everyday spellings; finals; nukta; decomposed input |
 | `FoldAndLexiconTest` | spelling variants converge; headwords from the brief; **every bundled word survives IAST round-trip**; hostile input never throws |
 | `SessionTest`, `QualityScenariosTest` | key-by-key typing: composing, undo, danda, mixed language, e-mail/URL, fields, incognito, shortcuts, host failure, compat mode |
 | `UnicodeTest` | validator accepts/rejects, NFC, Backspace on emoji/flags/ZWJ families, every symbol is assigned Unicode, Vedic marks are combining marks |
