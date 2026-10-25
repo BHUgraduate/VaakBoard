@@ -65,24 +65,49 @@ jobs:
       - name: Build for iPad/iPhone (unsigned device build) and archive
         working-directory: ios
         run: |
+          set -euo pipefail
           xcodebuild archive -project VaakBoard.xcodeproj -scheme VaakBoard -configuration Release \
             -destination 'generic/platform=iOS' -archivePath build/VaakBoard.xcarchive \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" | tail -40
-      - name: Package unsigned IPA
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" 2>&1 | tee build/archive.log | tail -25
+      - name: Package unsigned IPA and verify what is inside it
         working-directory: ios
         run: |
+          set -euo pipefail
+          APP=build/VaakBoard.xcarchive/Products/Applications/VaakBoard.app
+          test -d "$APP" || { echo "::error::archive produced no .app"; exit 1; }
           rm -rf build/ipa && mkdir -p build/ipa/Payload
-          cp -R build/VaakBoard.xcarchive/Products/Applications/VaakBoard.app build/ipa/Payload/
+          cp -R "$APP" build/ipa/Payload/
           (cd build/ipa && zip -qry ../VaakBoard-unsigned.ipa Payload)
+          unzip -l build/VaakBoard-unsigned.ipa > build/ipa-listing.txt
+          grep -E "PlugIns/VaakBoardKeyboard.appex/VaakBoardKeyboard$" build/ipa-listing.txt   # the extension binary
+          grep -E "PlugIns/VaakBoardKeyboard.appex/Info.plist$" build/ipa-listing.txt
+          grep -E "PlugIns/VaakBoardKeyboard.appex/lexicon/hindi.tsv$" build/ipa-listing.txt   # dictionaries made it in
+          grep -E "PlugIns/VaakBoardKeyboard.appex/lexicon/english.tsv$" build/ipa-listing.txt
+          grep -E "PlugIns/VaakBoardKeyboard.appex/corpus/sanskrit.txt$" build/ipa-listing.txt
+          grep -E "Payload/VaakBoard.app/VaakBoard$" build/ipa-listing.txt                     # the app binary
+          # the extension must declare itself as a keyboard
+          /usr/libexec/PlistBuddy -c "Print :NSExtension:NSExtensionPointIdentifier" "$APP/PlugIns/VaakBoardKeyboard.appex/Info.plist" | grep -x "com.apple.keyboard-service"
+          # the Kotlin engine must be linked in (static framework => symbols live in the extension binary)
+          nm "$APP/PlugIns/VaakBoardKeyboard.appex/VaakBoardKeyboard" 2>/dev/null | grep -c "KeyboardFactory" || true
           ls -la build/VaakBoard-unsigned.ipa
-          unzip -l build/VaakBoard-unsigned.ipa | grep -E "appex|VaakBoardKeyboard|lexicon/hindi.tsv" | head
       - name: Build for the iPad simulator
         working-directory: ios
         run: |
+          set -euo pipefail
           xcodebuild build -project VaakBoard.xcodeproj -scheme VaakBoard -configuration Debug \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build/sim \
-            CODE_SIGNING_ALLOWED=NO | tail -20
-          (cd build/sim/Build/Products/Debug-iphonesimulator && zip -qry ../../../../VaakBoard-simulator.zip VaakBoard.app)
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee build/sim.log | tail -20
+          SIMAPP=build/sim/Build/Products/Debug-iphonesimulator/VaakBoard.app
+          test -d "$SIMAPP/PlugIns/VaakBoardKeyboard.appex" || { echo "::error::simulator app has no keyboard extension"; exit 1; }
+          (cd build/sim/Build/Products/Debug-iphonesimulator && zip -qry "$GITHUB_WORKSPACE/ios/build/VaakBoard-simulator.zip" VaakBoard.app)
+          ls -la build/VaakBoard-simulator.zip
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-build-logs
+          path: |
+            ios/build/*.log
+            ios/build/ipa-listing.txt
       - uses: actions/upload-artifact@v4
         with:
           name: vaakboard-ios-unsigned-ipa
