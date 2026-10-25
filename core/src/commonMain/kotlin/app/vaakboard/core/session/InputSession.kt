@@ -114,12 +114,12 @@ class InputSession(
         when {
             editor.selectedText()?.isNotEmpty() == true -> { flushAll(); editor.deleteSelection(); last = null }
             roman.isNotEmpty() -> {
-                roman.deleteCharAt(roman.length - 1); forcedDefault = null
-                if (tokenRaw.isNotEmpty()) tokenRaw.deleteCharAt(tokenRaw.length - 1)
+                roman.setLength(roman.length - 1); forcedDefault = null
+                if (tokenRaw.isNotEmpty()) tokenRaw.setLength(tokenRaw.length - 1)
                 if (roman.isEmpty()) clearComposing() else refresh()
             }
             english.isNotEmpty() -> {
-                english.deleteCharAt(english.length - 1)
+                english.setLength(english.length - 1)
                 if (english.isEmpty()) clearComposing() else { composingShown = english.toString(); editor.setComposing(composingShown) }
             }
             else -> if (!revertLastCommit()) {

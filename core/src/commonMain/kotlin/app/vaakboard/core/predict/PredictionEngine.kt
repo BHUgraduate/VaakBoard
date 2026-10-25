@@ -98,7 +98,7 @@ class PhraseSource(private val phrases: List<List<String>> = defaultPhrases()) :
             // One matching word is only a trigger if it is distinctive (long); short common words need two.
             val last = ctx.previousWords.last()
             val enough = k >= 2 || ph.size <= 3 || last.length >= 8
-            if (k > 0 && enough && ph[i].startsWith(ctx.prefix)) out.merge(ph[i], minOf(1.0, 0.45 + 0.2 * k), ::maxOf)
+            if (k > 0 && enough && ph[i].startsWith(ctx.prefix)) out[ph[i]] = maxOf(out[ph[i]] ?: 0.0, minOf(1.0, 0.45 + 0.2 * k))
         }
         return out.map { Hit(it.key, it.value, id) }.sortedByDescending { it.score }.take(limit)
     }

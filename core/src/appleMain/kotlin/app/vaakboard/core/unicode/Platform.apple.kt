@@ -1,3 +1,5 @@
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+
 package app.vaakboard.core.unicode
 
 import platform.Foundation.NSBundle
@@ -5,10 +7,11 @@ import platform.Foundation.NSFileManager
 import platform.Foundation.NSProcessInfo
 import platform.Foundation.NSString
 import platform.Foundation.NSUTF8StringEncoding
+import platform.Foundation.create
 import platform.Foundation.precomposedStringWithCanonicalMapping
 import platform.Foundation.stringWithContentsOfFile
 
-internal actual fun platformNfc(s: String): String = s.precomposedStringWithCanonicalMapping
+internal actual fun platformNfc(s: String): String = NSString.create(string = s).precomposedStringWithCanonicalMapping
 
 /**
  * Dictionaries are copied into the app/extension bundle as folders (`lexicon/`, `corpus/`) by the Xcode project.

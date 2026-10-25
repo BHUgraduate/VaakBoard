@@ -76,7 +76,7 @@ object Morphology {
     fun nextClass(prev: Map<GClass, Double>?): Map<GClass, Double> {
         if (prev == null) return sentenceStart
         val out = HashMap<GClass, Double>()
-        for ((pc, pw) in prev) for ((nc, nw) in transitions[pc] ?: transitions.getValue(GClass.OTHER)) out.merge(nc, pw * nw, Double::plus)
+        for ((pc, pw) in prev) for ((nc, nw) in transitions[pc] ?: transitions.getValue(GClass.OTHER)) out[nc] = (out[nc] ?: 0.0) + pw * nw
         return out
     }
 }

@@ -27,9 +27,9 @@ class NgramModel(corpus: String) {
         for (sentence in WordSplitter.sentences(corpus)) {
             val toks = listOf(BOS) + sentence
             for (i in 1 until toks.size) {
-                uni.merge(toks[i], 1, Int::plus); total++
-                bi.getOrPut(toks[i - 1]) { HashMap() }.merge(toks[i], 1, Int::plus)
-                if (i >= 2) tri.getOrPut(toks[i - 2] + " " + toks[i - 1]) { HashMap() }.merge(toks[i], 1, Int::plus)
+                uni[toks[i]] = (uni[toks[i]] ?: 0) + 1; total++
+                bi.getOrPut(toks[i - 1]) { HashMap() }.let { m -> m[toks[i]] = (m[toks[i]] ?: 0) + 1 }
+                if (i >= 2) tri.getOrPut(toks[i - 2] + " " + toks[i - 1]) { HashMap() }.let { m -> m[toks[i]] = (m[toks[i]] ?: 0) + 1 }
             }
         }
     }
