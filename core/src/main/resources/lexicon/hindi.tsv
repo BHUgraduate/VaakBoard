@@ -1,0 +1,266 @@
+# VaakBoard seed lexicon — Hindi. word<TAB>frequency(1-1000)<TAB>tags. Hand-curated; replace/extend freely.
+है	1000	verb
+हैं	900	verb
+का	950	postp
+की	940	postp
+के	960	postp
+में	900	postp
+से	880	postp
+को	870	postp
+और	900	conj
+यह	700	pron
+वह	650	pron
+नहीं	760
+मैं	720	pron
+हम	600	pron
+आप	700	pron
+तुम	400	pron
+तो	700
+भी	780
+पर	690	postp
+एक	700
+कि	650	conj
+जो	500	pron
+क्या	640
+कर	560	verb
+हो	560	verb
+था	520	verb
+थी	450	verb
+थे	430	verb
+गया	380	verb
+गई	300	verb
+रहा	400	verb
+रही	380	verb
+रहे	350	verb
+अच्छा	450	adj
+अच्छी	250	adj
+अच्छे	250	adj
+बहुत	600	adv
+आज	520	adv
+कल	400	adv
+अब	450	adv
+यहाँ	350	adv
+वहाँ	330	adv
+कैसे	380
+कौन	330
+कब	300
+कहाँ	340
+क्यों	330
+लेकिन	380	conj
+मेरा	600	pron
+मेरी	450	pron
+मेरे	480	pron
+तुम्हारा	220	pron
+तुम्हारी	180	pron
+आपका	330	pron
+आपकी	260	pron
+आपके	280	pron
+हमारा	300	pron
+हमारी	250	pron
+हमारे	260	pron
+उसका	250	pron
+उसकी	230	pron
+इस	500	pron
+उस	450	pron
+इन	350	pron
+उन	320	pron
+नाम	480	noun
+घर	420	noun
+काम	450	noun
+लोग	400	noun
+समय	380	noun
+दिन	400	noun
+रात	300	noun
+पानी	300	noun
+खाना	300	noun
+मौसम	250	noun
+भारत	520	noun
+हिंदी	380	noun
+हिन्दी	150	noun
+संस्कृत	320	noun
+भाषा	330	noun
+नमस्ते	400
+नमस्कार	300
+धन्यवाद	400
+शुक्रिया	200
+कृपया	250
+माफ़	150
+मंदिर	250	noun
+मन्दिर	100	noun
+किताब	280	noun
+स्कूल	250	noun
+पढ़ना	200	verb
+लिखना	200	verb
+बोलना	200	verb
+जाना	400	verb
+आना	380	verb
+करना	450	verb
+होना	350	verb
+देखना	300	verb
+सुनना	220	verb
+पीना	200	verb
+सोना	150	verb
+चलना	220	verb
+थोड़ा	200	adj
+ज़्यादा	200	adj
+कम	250	adj
+सब	380	pron
+सभी	330	pron
+कुछ	450	pron
+कोई	400	pron
+हर	250
+दो	300
+तीन	250
+चार	250
+पाँच	220
+दस	220
+सौ	150
+बड़ा	280	adj
+बड़ी	200	adj
+छोटा	250	adj
+नया	280	adj
+नई	200	adj
+पुराना	200	adj
+अपना	400	pron
+अपनी	300	pron
+अपने	330	pron
+साथ	400	postp
+बाद	380	postp
+पहले	350	adv
+लिए	480	postp
+ऊपर	200	postp
+नीचे	200	postp
+अंदर	180	postp
+बाहर	220	postp
+दोस्त	300	noun
+परिवार	250	noun
+माँ	280	noun
+पिता	220	noun
+भाई	250	noun
+बहन	250	noun
+बच्चा	200	noun
+बच्चे	280	noun
+शहर	220	noun
+देश	300	noun
+दुनिया	280	noun
+जीवन	300	noun
+प्यार	300	noun
+खुश	220	adj
+सुंदर	250	adj
+सुन्दर	100	adj
+पैसा	200	noun
+रुपये	200	noun
+सवाल	150	noun
+जवाब	150	noun
+बात	400	noun
+कहना	300	verb
+कहा	300	verb
+पता	250	noun
+चाहिए	380	verb
+सकता	300	verb
+सकती	200	verb
+चाहता	200	verb
+होगा	350	verb
+होगी	200	verb
+करता	300	verb
+करती	250	verb
+करते	280	verb
+जाता	250	verb
+जाती	180	verb
+जा	300	verb
+आ	300	verb
+दे	300	verb
+ले	300	verb
+देना	250	verb
+लेना	250	verb
+मिलना	200	verb
+रहना	250	verb
+सीखना	150	verb
+समझना	180	verb
+खेलना	150	verb
+पढ़ता	150	verb
+लिखता	120	verb
+सुबह	250	noun
+शाम	250	noun
+दोपहर	150	noun
+आसमान	120	noun
+धूप	120	noun
+बारिश	180	noun
+गर्मी	180	noun
+सर्दी	180	noun
+हवा	150	noun
+फूल	150	noun
+पेड़	150	noun
+नदी	150	noun
+पहाड़	150	noun
+सूरज	150	noun
+चाँद	150	noun
+तारा	100	noun
+भगवान	250	noun
+पूजा	200	noun
+शांति	300	noun
+शान्ति	150	noun
+ज्ञान	250	noun
+विद्या	200	noun
+शिक्षा	250	noun
+विद्यार्थी	200	noun
+अध्यापक	150	noun
+गुरु	200	noun
+व्याकरण	150	noun
+शब्द	250	noun
+अर्थ	250	noun
+वाक्य	150	noun
+कविता	200	noun
+कहानी	200	noun
+लेख	150	noun
+पत्र	150	noun
+संदेश	150	noun
+फ़ोन	250	noun
+कंप्यूटर	150	noun
+इंटरनेट	150	noun
+सरकार	220	noun
+स्वागत	200	noun
+शुभ	150	adj
+रात्रि	100	noun
+शुभकामनाएँ	150	noun
+बधाई	150	noun
+जन्मदिन	150	noun
+त्योहार	150	noun
+दिवाली	150	noun
+होली	150	noun
+अभी	300	adv
+हमेशा	250	adv
+कभी	300	adv
+फिर	400	adv
+भी	400
+सिर्फ़	200	adv
+बस	250	adv
+ज़रूर	250	adv
+शायद	200	adv
+बिल्कुल	200	adv
+सच	200	noun
+झूठ	120	noun
+मुश्किल	150	adj
+आसान	150	adj
+ठीक	400	adj
+सही	300	adj
+गलत	200	adj
+मदद	250	noun
+समस्या	180	noun
+इसलिए	250	conj
+क्योंकि	300	conj
+अगर	300	conj
+तब	250	adv
+जब	350	conj
+तक	300	postp
+वाला	300
+वाली	250
+वाले	250
+मतलब	250	noun
+बिना	200	postp
+द्वारा	200	postp
+बारे	220	postp
+ओर	150	postp
+सामने	150	postp
+पास	250	postp
+दूर	200	adv

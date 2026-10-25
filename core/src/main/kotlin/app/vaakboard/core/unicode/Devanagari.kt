@@ -1,0 +1,99 @@
+package app.vaakboard.core.unicode
+
+import java.text.Normalizer
+
+/** Code points and character classes for Devanagari. All output of VaakBoard is plain Unicode. */
+object Dev {
+    const val CANDRABINDU = 'ँ'
+    const val ANUSVARA = 'ं'
+    const val VISARGA = 'ः'
+    const val AVAGRAHA = 'ऽ'
+    const val NUKTA = '़'
+    const val VIRAMA = '्'
+    const val DANDA = '।'
+    const val DOUBLE_DANDA = '॥'
+    const val ZWNJ = '‌'
+    const val ZWJ = '‍'
+
+    fun isConsonant(c: Char) = c in 'क'..'ह' || c in 'क़'..'य़' || c in 'ॸ'..'ॿ'
+    fun isIndependentVowel(c: Char) = c in 'ऄ'..'औ' || c == 'ॠ' || c == 'ॡ' || c in 'ॲ'..'ॷ'
+    fun isMatra(c: Char) = c in 'ऺ'..'ौ' && c != NUKTA && c != AVAGRAHA ||
+        c in 'ॕ'..'ॗ' || c == 'ॢ' || c == 'ॣ'
+    fun isVedicMark(c: Char) = c in '॑'..'॔' || c in '᳐'..'ᳺ' || c in '꣠'..'꣱'
+    fun isSign(c: Char) = c == CANDRABINDU || c == ANUSVARA || c == VISARGA || c == 'ऀ'
+    fun isDevanagari(c: Char) = c in 'ऀ'..'ॿ' || c in '꣠'..'ꣿ' || c in '᳐'..'᳿'
+    fun isDigit(c: Char) = c in '०'..'९'
+
+    /** A character that carries meaning inside a Devanagari word (letters, vowel signs, marks). */
+    fun isWordChar(c: Char) = isDevanagari(c) && c != DANDA && c != DOUBLE_DANDA && !isDigit(c) || c == ZWJ || c == ZWNJ
+    fun isDevanagariDanda(c: Char) = c == DANDA || c == DOUBLE_DANDA
+
+    fun containsDevanagari(s: CharSequence) = s.any { isDevanagari(it) }
+
+    private val ASCII_TO_DEV_DIGIT = "०१२३४५६७८९"
+    fun toDevanagariDigits(s: String) = s.map { if (it in '0'..'9') ASCII_TO_DEV_DIGIT[it - '0'] else it }.joinToString("")
+    fun toAsciiDigits(s: String) = s.map { if (isDigit(it)) '0' + (it - '०') else it }.joinToString("")
+}
+
+object UnicodeText {
+    /**
+     * Canonical form used everywhere internally. NFC composes IAST letters (ṛ, ṝ, ś, …) and
+     * decomposes the Devanagari nukta "composition exclusions" (क़ → क + ़), which is the form
+     * recommended by the Unicode Standard for interchange.
+     */
+    fun normalize(s: String): String = Normalizer.normalize(s, Normalizer.Form.NFC)
+
+    fun isCombining(c: Char): Boolean = when (Character.getType(c).toByte()) {
+        Character.NON_SPACING_MARK, Character.COMBINING_SPACING_MARK, Character.ENCLOSING_MARK -> true
+        else -> false
+    }
+
+    /**
+     * How many UTF-16 units one Backspace removes from the end of [before].
+     * - Emoji (surrogate pairs, ZWJ sequences, skin tones, flags, variation selectors) go as a whole.
+     * - Devanagari deletes one code point (matra, virama, …) — matching platform keyboards, so a
+     *   user can fix just a vowel sign without retyping the consonant.
+     * - Latin with combining diacritics deletes the base letter together with its marks.
+     */
+    fun backspaceLength(before: CharSequence): Int {
+        if (before.isEmpty()) return 0
+        var end = before.length
+        val last = before[end - 1]
+        if (Dev.isDevanagari(last) || last == Dev.ZWJ || last == Dev.ZWNJ) return 1
+        var start = end
+        // Walk back over one emoji/grapheme-like unit.
+        while (start > 0) {
+            val cp = Character.codePointBefore(before, start)
+            val len = Character.charCount(cp)
+            val isModifier = cp == 0xFE0F || cp == 0xFE0E || cp in 0x1F3FB..0x1F3FF || cp == 0x20E3 || isCombiningCp(cp)
+            if (isModifier) { start -= len; continue }
+            start -= len
+            // ZWJ joiner before this base → keep consuming the sequence.
+            if (start > 0 && before[start - 1] == Dev.ZWJ && isEmojiCp(cp)) { start -= 1; continue }
+            // Regional indicator pair (flags).
+            if (cp in 0x1F1E6..0x1F1FF && start > 0) {
+                val prev = Character.codePointBefore(before, start)
+                if (prev in 0x1F1E6..0x1F1FF && regionalRun(before, start) % 2 == 1) start -= Character.charCount(prev)
+            }
+            break
+        }
+        return end - start
+    }
+
+    private fun regionalRun(s: CharSequence, endExclusive: Int): Int {
+        var i = endExclusive; var n = 0
+        while (i > 0) {
+            val cp = Character.codePointBefore(s, i)
+            if (cp !in 0x1F1E6..0x1F1FF) break
+            n++; i -= Character.charCount(cp)
+        }
+        return n
+    }
+
+    private fun isCombiningCp(cp: Int): Boolean = when (Character.getType(cp).toByte()) {
+        Character.NON_SPACING_MARK, Character.ENCLOSING_MARK -> true
+        else -> false
+    }
+
+    private fun isEmojiCp(cp: Int) = cp >= 0x2190 && !Character.isLetterOrDigit(cp)
+}

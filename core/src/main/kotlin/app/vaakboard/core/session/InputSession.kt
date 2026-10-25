@@ -1,0 +1,386 @@
+package app.vaakboard.core.session
+
+import app.vaakboard.core.autocorrect.AutoCorrector
+import app.vaakboard.core.personal.UserDictionary
+import app.vaakboard.core.predict.ContextExtractor
+import app.vaakboard.core.predict.PredictLang
+import app.vaakboard.core.predict.PredictionContext
+import app.vaakboard.core.predict.PredictionEngine
+import app.vaakboard.core.privacy.Diagnostics
+import app.vaakboard.core.privacy.FieldKind
+import app.vaakboard.core.privacy.FieldPolicy
+import app.vaakboard.core.translit.*
+import app.vaakboard.core.unicode.Dev
+import app.vaakboard.core.unicode.UnicodeText
+
+/**
+ * The input method proper: turns key events into edits on an [EditorGateway] and exposes the suggestion strip.
+ *
+ * Composition model — while a Roman word is being typed it lives in the editor as a *composing region*
+ * showing the current best Devanagari (or IAST) reading. Space or punctuation commits it. Backspace edits
+ * the Roman buffer, so a mistyped letter never costs the whole word; Backspace right after an automatic
+ * commit or correction reopens it (undo). If anything throws, the Roman text typed so far is committed
+ * as-is — typed text is never lost and the host app never sees an exception.
+ */
+class InputSession(
+    private val editor: EditorGateway,
+    private val engine: TransliterationEngine,
+    private val predictor: PredictionEngine,
+    private val corrector: AutoCorrector,
+    val user: UserDictionary,
+    val settings: SessionSettings = SessionSettings(),
+    private val diagnostics: Diagnostics? = null,
+) {
+    /** The focused field's kind; set by the platform shell on every `onStartInput`. */
+    var fieldKind: FieldKind = FieldKind.TEXT
+        set(v) { safely { flushAll() }; field = v; applyPolicy() }
+    var incognito: Boolean = false
+        set(v) { field = v; applyPolicy() }
+    var autoCapitalize: Boolean = true
+
+    private val policy: FieldPolicy get() = FieldPolicy.of(fieldKind, incognito)
+    private val direct: Boolean get() = !policy.transliterate
+
+    private val roman = StringBuilder()
+    private var candidates: List<Candidate> = emptyList()
+    private var forcedDefault: Candidate? = null
+    private var composingShown = ""
+    private val english = StringBuilder()
+    private var last: CommitRecord? = null
+
+    private data class CommitRecord(
+        val roman: String, val committed: String, val trailing: String,
+        val correctionFrom: String?, val wasLatin: Boolean, val alternatives: List<Candidate>,
+    ) { val length get() = committed.length + trailing.length }
+
+    init { applyPolicy() }
+
+    private fun applyPolicy() { user.learningEnabled = policy.learn }
+
+    // ===== key events ==============================================================================================
+
+    fun onChar(c: Char) = safely("onChar") {
+        when {
+            direct -> { flushAll(); editor.commit(c.toString()) }
+            settings.mode == InputMode.DEVANAGARI -> { flushAll(); editor.commit(InscriptMap.map(c)) }
+            settings.mode == InputMode.ENGLISH -> typeEnglish(c)
+            else -> typeTransliterated(c)
+        }
+    }
+
+    /** Insert arbitrary text (symbol, emoji, IAST letter, pasted text). Pending composition is committed first. */
+    fun insert(text: String) = safely("insert") {
+        flushAll(); editor.commit(UnicodeText.normalize(text)); last = null
+    }
+
+    fun onSpace() = safely("onSpace") {
+        when {
+            direct -> editor.commit(" ")
+            roman.isNotEmpty() -> commitRoman(" ")
+            english.isNotEmpty() -> commitEnglish(" ")
+            else -> spaceAfterWord()
+        }
+    }
+
+    fun onEnter() = safely("onEnter") {
+        flushAll(); last = null; editor.performEnter()
+    }
+
+    fun onBackspace() = safely("onBackspace") {
+        when {
+            editor.selectedText()?.isNotEmpty() == true -> { flushAll(); editor.deleteSelection(); last = null }
+            roman.isNotEmpty() -> {
+                roman.deleteCharAt(roman.length - 1); forcedDefault = null
+                if (roman.isEmpty()) clearComposing() else refresh()
+            }
+            english.isNotEmpty() -> {
+                english.deleteCharAt(english.length - 1)
+                if (english.isEmpty()) clearComposing() else { composingShown = english.toString(); editor.setComposing(composingShown) }
+            }
+            else -> if (!revertLastCommit()) {
+                val n = UnicodeText.backspaceLength(editor.textBefore(16)).coerceAtLeast(1)
+                editor.deleteBefore(n); last = null
+            }
+        }
+    }
+
+    /** Delete back to the start of the previous word (swipe-left-on-delete gesture). */
+    fun onDeleteWord() = safely("onDeleteWord") {
+        flushAll(); last = null
+        val before = editor.textBefore(64)
+        var i = before.length
+        while (i > 0 && before[i - 1].isWhitespace()) i--
+        while (i > 0 && !before[i - 1].isWhitespace()) i--
+        val n = before.length - i
+        if (n > 0) editor.deleteBefore(n)
+    }
+
+    /** The user moved the cursor or tapped elsewhere: composition must end where it is. */
+    fun onExternalCursorMove() = safely("cursorMove") {
+        if (composingShown.isNotEmpty()) editor.finishComposing()
+        resetBuffers(); last = null
+    }
+
+    fun setMode(mode: InputMode) = safely("setMode") { flushAll(); settings.mode = mode; last = null }
+
+    fun moveCursor(delta: Int) = safely("moveCursor") { flushAll(); last = null; editor.moveCursor(delta) }
+
+    // ===== suggestion strip ========================================================================================
+
+    fun strip(limit: Int = 5): List<StripItem> = try {
+        when {
+            direct -> emptyList()
+            roman.isNotEmpty() -> composingStrip(limit)
+            english.isNotEmpty() -> englishStrip(limit)
+            !settings.predictions || !policy.suggest -> emptyList()
+            else -> predictionStrip(limit)
+        }
+    } catch (e: Exception) { diagnostics?.count("strip.error"); emptyList() }
+
+    fun pick(item: StripItem) = safely("pick") {
+        val space = if (settings.autoSpaceAfterPick) " " else ""
+        if (roman.isNotEmpty()) {
+            val r = roman.toString()
+            val top = defaultCandidate()
+            if (item.kind == StripKind.LATIN) user.recordLanguageChoice(r, true)
+            else if (top?.isLatin == true && item.kind == StripKind.CANDIDATE) user.recordLanguageChoice(r, false)
+            val alts = candidates
+            val prevWord = previousWord(beforeComposing())
+            editor.commit(item.text + space)
+            if (item.kind != StripKind.LATIN) learnSequence(item.text, prevWord)
+            last = CommitRecord(r, item.text, space, null, item.kind == StripKind.LATIN, alts)
+            resetBuffers()
+        } else if (english.isNotEmpty()) {
+            editor.commit(item.text + space); resetBuffers(); last = null
+        } else {
+            val ctx = ContextExtractor.fromTextBefore(editor.textBefore(120))
+            if (ctx.prefix.isNotEmpty() && item.text.startsWith(ctx.prefix)) editor.deleteBefore(ctx.prefix.length)
+            editor.commit(item.text + space)
+            learnSequence(item.text, ctx.previousWords.lastOrNull())
+            last = null
+        }
+    }
+
+    // ===== transliteration typing ==================================================================================
+
+    private fun typeTransliterated(c: Char) {
+        val inWord = TransliterationEngine.isRomanWordChar(c) && !(roman.isEmpty() && c in "'’ʼ~^")
+        when {
+            inWord -> { roman.append(c); forcedDefault = null; refresh() }
+            c == ' ' -> onSpace()
+            else -> {
+                commitRoman("")
+                if (c.isDigit()) editor.commit(if (settings.devanagariDigits && settings.mode != InputMode.IAST) Dev.toDevanagariDigits(c.toString()) else c.toString())
+                else insertPunctuation(c)
+                last = null
+            }
+        }
+    }
+
+    private fun insertPunctuation(c: Char) {
+        val devContext = settings.mode != InputMode.IAST && settings.smartDanda
+        if (devContext && (c == '|' || (c == '.' && endsWithDevanagariWord()) || (c == '.' && editor.textBefore(1).firstOrNull() == Dev.DANDA))) {
+            if (editor.textBefore(1).firstOrNull() == Dev.DANDA) { editor.deleteBefore(1); editor.commit(Dev.DOUBLE_DANDA.toString()) }
+            else editor.commit(Dev.DANDA.toString())
+        } else editor.commit(c.toString())
+    }
+
+    private fun endsWithDevanagariWord(): Boolean = editor.textBefore(1).firstOrNull()?.let { Dev.isWordChar(it) } == true
+
+    private fun spaceAfterWord() {
+        val before = editor.textBefore(3)
+        val tailIsWord = before.length >= 2 && before.endsWith(" ") && Dev.isWordChar(before[before.length - 2])
+        if (settings.smartDanda && settings.mode != InputMode.ENGLISH && settings.mode != InputMode.IAST && tailIsWord) {
+            editor.deleteBefore(1); editor.commit("${Dev.DANDA} ")
+        } else editor.commit(" ")
+        last = null
+    }
+
+    private fun refresh() {
+        val t0 = System.nanoTime()
+        val r = roman.toString()
+        candidates = computeCandidates(r)
+        val shown = when (settings.livePreview) {
+            LivePreview.LATIN -> r
+            LivePreview.RULES -> candidates.firstOrNull { it.source == Source.RULES }?.text ?: defaultCandidate()?.text ?: r
+            LivePreview.BEST -> defaultCandidate()?.text ?: r
+        }
+        composingShown = shown
+        editor.setComposing(shown)
+        diagnostics?.timing("refresh", System.nanoTime() - t0)
+    }
+
+    private fun computeCandidates(r: String): List<Candidate> {
+        val before = beforeComposing()
+        val toks = before.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        fun script(t: String) = if (Dev.containsDevanagari(t)) PrevScript.DEVANAGARI else if (t.any { it.isLetter() }) PrevScript.LATIN else PrevScript.NONE
+        val prev = if (before.isNotEmpty() && !before.last().isWhitespace() || toks.isNotEmpty()) toks.lastOrNull()?.let(::script) ?: PrevScript.NONE else PrevScript.NONE
+        val run = toks.size >= 2 && toks.takeLast(2).all { script(it) == PrevScript.LATIN }
+        val style = if (settings.mode == InputMode.HINDI) TranslitStyle.HINDI else TranslitStyle.SANSKRIT
+        val ctx = TranslitContext(style, settings.mixedLanguage, prev, run, forceLatin = false)
+        val base = engine.candidates(r, ctx, 8)
+        if (settings.mode != InputMode.IAST) return base
+        val hasIast = r.any { it in "āīūṛṝḷḹṅñṭḍṇśṣṃṁḥ" } || r.contains('̐')
+        val capital = r.firstOrNull()?.isUpperCase() == true
+        val mapped = base.map { c ->
+            if (c.isLatin) c else {
+                var iast = DevanagariToIast.convert(c.text, keepFinalSchwa = true)
+                if (capital) iast = iast.replaceFirstChar { it.uppercase() }
+                c.copy(text = iast)
+            }
+        }
+        val all = if (hasIast) listOf(Candidate(r, Source.LATIN, 100.0, true)) + mapped else mapped
+        return all.distinctBy { it.text }
+    }
+
+    private fun defaultCandidate(): Candidate? = forcedDefault ?: candidates.firstOrNull()
+
+    private fun commitRoman(trailing: String) {
+        if (roman.isEmpty()) return
+        val r = roman.toString()
+        val chosen = defaultCandidate() ?: Candidate(r, Source.LATIN, 0.0, true)
+        var text = chosen.text
+        var correctedFrom: String? = null
+        user.shortcutFor(r)?.let { text = it }
+        if (policy.autocorrect && !chosen.isLatin && settings.mode != InputMode.IAST && user.shortcutFor(r) == null) {
+            corrector.level = settings.autocorrect
+            corrector.correctDevanagari(text, settings.mode == InputMode.SANSKRIT)?.let { correctedFrom = text; text = it.replacement }
+        }
+        val alts = candidates
+        val prevWord = previousWord(beforeComposing())
+        editor.commit(text + trailing)
+        if (!chosen.isLatin) learnSequence(text, prevWord)
+        last = CommitRecord(r, text, trailing, correctedFrom, chosen.isLatin, alts)
+        resetBuffers()
+    }
+
+    private fun previousWord(textBefore: String): String? = ContextExtractor.fromTextBefore(textBefore + " ").previousWords.lastOrNull()
+
+    private fun learnSequence(word: String, prev: String?) {
+        if (!policy.learn || word.any { !Dev.isDevanagari(it) }) return
+        user.learnWord(word)
+        if (prev != null) user.learnPair(prev, word)
+    }
+
+    /** Backspace right after a commit: restore what the user typed instead of deleting characters. */
+    private fun revertLastCommit(): Boolean {
+        val rec = last ?: return false
+        val n = rec.length
+        if (!editor.textBefore(n).endsWith(rec.committed + rec.trailing)) { last = null; return false }
+        editor.deleteBefore(n)
+        last = null
+        if (rec.correctionFrom != null) {                     // undo autocorrect: keep the original, never fix it again
+            editor.commit(rec.correctionFrom + rec.trailing)
+            user.protectFromCorrection(rec.correctionFrom)
+            return true
+        }
+        // undo transliteration choice: reopen the Roman word and flip the language decision
+        roman.append(rec.roman)
+        candidates = rec.alternatives.ifEmpty { computeCandidates(rec.roman) }
+        forcedDefault = if (rec.wasLatin) candidates.firstOrNull { !it.isLatin } else Candidate(rec.roman, Source.LATIN, 99.0, true)
+        if (forcedDefault != null) user.recordLanguageChoice(rec.roman, !rec.wasLatin)
+        composingShown = forcedDefault?.text ?: rec.roman
+        editor.setComposing(composingShown)
+        return true
+    }
+
+    // ===== English typing ===========================================================================================
+
+    private fun typeEnglish(c: Char) {
+        if (c.isLetter() || (c == '\'' && english.isNotEmpty())) {
+            val ch = if (english.isEmpty() && autoCapitalize && atSentenceStart()) c.uppercaseChar() else c
+            english.append(ch); composingShown = english.toString(); editor.setComposing(composingShown)
+        } else {
+            commitEnglish("")
+            if (c == ' ') onSpace() else { editor.commit(c.toString()); last = null }
+        }
+    }
+
+    private fun atSentenceStart(): Boolean {
+        val b = editor.textBefore(8)
+        if (b.isEmpty()) return true
+        val t = b.trimEnd()
+        return (b.last().isWhitespace() || b.last() == '\n') && (t.isEmpty() || t.last() in ".!?\n${Dev.DANDA}") || b.last() == '\n'
+    }
+
+    private fun commitEnglish(trailing: String) {
+        if (english.isEmpty()) return
+        val w = english.toString()
+        var text = w; var from: String? = null
+        if (policy.autocorrect) {
+            corrector.level = settings.autocorrect
+            corrector.correctEnglish(w)?.let { from = w; text = it.replacement }
+        }
+        editor.commit(text + trailing)
+        last = CommitRecord(w, text, trailing, from, true, emptyList())
+        resetBuffers()
+    }
+
+    // ===== strips ===================================================================================================
+
+    private fun composingStrip(limit: Int): List<StripItem> {
+        val out = ArrayList<StripItem>()
+        val def = defaultCandidate()
+        val ordered = listOfNotNull(def) + candidates.filter { it != def }
+        for ((i, c) in ordered.withIndex()) {
+            if (out.size >= limit) break
+            if (c.isLatin && c.score < -2.0 && c !== def) { continue }  // never offered unless it is plausible English or chosen
+            out += StripItem(c.text, if (c.isLatin) StripKind.LATIN else StripKind.CANDIDATE, isDefault = i == 0)
+        }
+        if (out.none { it.kind == StripKind.LATIN } && settings.mixedLanguage && out.size < limit + 1) out += StripItem(roman.toString(), StripKind.LATIN)
+        if (settings.predictions && policy.suggest && settings.mode != InputMode.IAST) {
+            val lead = ordered.firstOrNull { !it.isLatin }?.text
+            if (lead != null) {
+                val ctx = ContextExtractor.fromTextBefore(beforeComposing())
+                val preds = predictor.predict(PredictionContext(ctx.previousWords, lead, lang()), 3)
+                for (p in preds) if (out.none { it.text == p.text }) out += StripItem(p.text, StripKind.COMPLETION)
+            }
+        }
+        return out
+    }
+
+    private fun englishStrip(limit: Int): List<StripItem> {
+        val w = english.toString()
+        val comp = predictor.englishCompletions(w, limit)
+        return (listOf(StripItem(w, StripKind.LATIN, true)) + comp.map { StripItem(it, StripKind.COMPLETION) }).distinctBy { it.text }.take(limit)
+    }
+
+    private fun predictionStrip(limit: Int): List<StripItem> {
+        if (settings.mode == InputMode.ENGLISH) return emptyList()
+        val ctx = ContextExtractor.fromTextBefore(editor.textBefore(120))
+        if (ctx.previousWords.isEmpty() && ctx.prefix.isEmpty()) return emptyList()
+        return predictor.predict(PredictionContext(ctx.previousWords, ctx.prefix, lang()), limit).map { StripItem(it.text, StripKind.PREDICTION) }
+    }
+
+    private fun lang() = if (settings.mode == InputMode.SANSKRIT) PredictLang.SANSKRIT else PredictLang.HINDI
+
+    // ===== plumbing =================================================================================================
+
+    private fun beforeComposing(): String {
+        val b = editor.textBefore(120)
+        return if (composingShown.isNotEmpty() && b.endsWith(composingShown)) b.dropLast(composingShown.length) else b
+    }
+
+    private fun flushAll() {
+        if (roman.isNotEmpty()) commitRoman("")
+        if (english.isNotEmpty()) commitEnglish("")
+    }
+
+    private fun clearComposing() { editor.setComposing(""); resetBuffers() }
+
+    private fun resetBuffers() {
+        roman.clear(); english.clear(); candidates = emptyList(); forcedDefault = null; composingShown = ""
+    }
+
+    /** Runs [block]; on failure commits whatever Roman text is pending, so nothing typed is ever lost. */
+    private inline fun safely(where: String = "op", block: () -> Unit) {
+        try { block() } catch (e: Exception) {
+            diagnostics?.count("error.$where")
+            try {
+                val raw = if (roman.isNotEmpty()) roman.toString() else english.toString()
+                resetBuffers(); last = null
+                if (raw.isNotEmpty()) editor.commit(raw) else editor.finishComposing()
+            } catch (_: Exception) { /* host gone; nothing more to do */ }
+        }
+    }
+}

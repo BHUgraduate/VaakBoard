@@ -1,0 +1,189 @@
+package app.vaakboard.core.predict
+
+import app.vaakboard.core.lexicon.Lexicon
+import app.vaakboard.core.lexicon.Lexicons
+import app.vaakboard.core.personal.UserDictionary
+import app.vaakboard.core.unicode.Dev
+import app.vaakboard.core.unicode.UnicodeText
+
+enum class PredictLang { HINDI, SANSKRIT }
+
+/**
+ * @property previousWords  completed Devanagari words of the current sentence, oldest first.
+ * @property prefix         the Devanagari word being typed (empty → next-word prediction).
+ */
+data class PredictionContext(
+    val previousWords: List<String>,
+    val prefix: String,
+    val language: PredictLang,
+)
+
+data class Hit(val word: String, val score: Double, val source: String)
+data class Suggestion(val text: String, val score: Double, val sources: Set<String>)
+
+/** A pluggable provider of candidate words. New models (neural, remote-optional, domain) implement this. */
+interface CandidateSource {
+    val id: String
+    fun suggest(ctx: PredictionContext, limit: Int): List<Hit>
+}
+
+/** Combines sources with per-source weights and a small agreement bonus. Weights are data, not code. */
+class Ranker(private val weights: Map<String, Double>) {
+    fun rank(hits: List<Hit>, limit: Int): List<Suggestion> {
+        val acc = LinkedHashMap<String, Pair<Double, MutableSet<String>>>()
+        for (h in hits) {
+            val w = weights[h.source] ?: 0.5
+            val e = acc.getOrPut(h.word) { 0.0 to mutableSetOf() }
+            acc[h.word] = (e.first + w * h.score) to e.second.also { it += h.source }
+        }
+        return acc.map { (word, v) ->
+            val agree = 1.0 + 0.08 * (v.second.size - 1)
+            Suggestion(word, v.first * agree, v.second)
+        }.sortedByDescending { it.score }.take(limit)
+    }
+
+    companion object {
+        val DEFAULT = Ranker(mapOf("user" to 1.4, "phrase" to 1.3, "ngram" to 1.0, "grammar" to 0.7, "lexicon" to 0.5, "compound" to 0.3))
+    }
+}
+
+class PredictionEngine(
+    private val sources: List<CandidateSource>,
+    private val ranker: Ranker = Ranker.DEFAULT,
+    private val english: Lexicon? = null,
+) {
+    fun englishCompletions(prefix: String, limit: Int): List<String> =
+        english?.completions(prefix.lowercase(), limit)?.map { e ->
+            if (prefix.firstOrNull()?.isUpperCase() == true) e.word.replaceFirstChar { it.uppercase() } else e.word
+        } ?: emptyList()
+
+    /** Never throws: a failing source is skipped so a bug in one model cannot take typing down. */
+    fun predict(ctx: PredictionContext, limit: Int = 5): List<Suggestion> {
+        val hits = ArrayList<Hit>()
+        for (s in sources) try { hits += s.suggest(ctx, limit * 3) } catch (_: Exception) { }
+        return ranker.rank(hits.filter { it.word.isNotEmpty() && it.word != ctx.prefix }, limit)
+    }
+
+    companion object {
+        fun bundled(user: UserDictionary? = null, lexicons: Lexicons = Lexicons.bundled): PredictionEngine {
+            val hi = NgramModel.fromResource("corpus/hindi.txt")
+            val sa = NgramModel.fromResource("corpus/sanskrit.txt")
+            val list = mutableListOf<CandidateSource>(
+                NgramSource(hi, sa), PhraseSource(), GrammarSource(lexicons), LexiconSource(lexicons), CompoundSource(lexicons),
+            )
+            if (user != null) list.add(0, UserSource(user))
+            return PredictionEngine(list, Ranker.DEFAULT, lexicons.english)
+        }
+    }
+}
+
+class NgramSource(private val hindi: NgramModel, private val sanskrit: NgramModel) : CandidateSource {
+    override val id = "ngram"
+    override fun suggest(ctx: PredictionContext, limit: Int): List<Hit> {
+        val primary = if (ctx.language == PredictLang.SANSKRIT) sanskrit else hindi
+        return primary.next(ctx.previousWords, ctx.prefix, limit).map { Hit(it.first, it.second, id) }
+    }
+}
+
+/** Known multi-word units — verses, idioms, mantras — completed word by word as the user types them. */
+class PhraseSource(private val phrases: List<List<String>> = defaultPhrases()) : CandidateSource {
+    override val id = "phrase"
+    override fun suggest(ctx: PredictionContext, limit: Int): List<Hit> {
+        if (ctx.previousWords.isEmpty()) return emptyList()
+        val out = HashMap<String, Double>()
+        for (ph in phrases) for (i in 1 until ph.size) {
+            // how many of the already typed words match the phrase just before position i
+            var k = 0
+            while (k < ctx.previousWords.size && k < i && ph[i - 1 - k] == ctx.previousWords[ctx.previousWords.size - 1 - k]) k++
+            if (k > 0 && ph[i].startsWith(ctx.prefix)) out.merge(ph[i], minOf(1.0, 0.45 + 0.2 * k), ::maxOf)
+        }
+        return out.map { Hit(it.key, it.value, id) }.sortedByDescending { it.score }.take(limit)
+    }
+
+    companion object {
+        fun defaultPhrases(): List<List<String>> {
+            val text = PhraseSource::class.java.classLoader.getResourceAsStream("corpus/phrases.txt")?.use { String(it.readBytes(), Charsets.UTF_8) } ?: ""
+            return text.lines().map { WordSplitter.words(it) }.filter { it.size >= 2 }
+        }
+    }
+}
+
+/** Case/verb-aware continuation: ranks lexicon words by how plausible their class is after the previous word. */
+class GrammarSource(private val lexicons: Lexicons) : CandidateSource {
+    override val id = "grammar"
+    override fun suggest(ctx: PredictionContext, limit: Int): List<Hit> {
+        if (ctx.language != PredictLang.SANSKRIT) return emptyList()
+        val prev = ctx.previousWords.lastOrNull()
+        val dist = Morphology.nextClass(prev?.let { Morphology.classify(it, lexicons.sanskrit) })
+        val lex = lexicons.sanskrit
+        val out = ArrayList<Hit>()
+        for (e in lex.entries()) {
+            if (!e.word.startsWith(ctx.prefix) || e.word == prev) continue
+            val classes = Morphology.fromTags(e.tags).ifEmpty { Morphology.classify(e.word) }
+            var p = 0.0
+            for ((c, w) in classes) p += w * (dist[c] ?: 0.0)
+            if ("cmp" in e.tags) p *= 0.3
+            if (p > 0) out += Hit(e.word, (p * (0.35 + 0.65 * lex.weight(e))).coerceAtMost(1.0), id)
+        }
+        return out.sortedByDescending { it.score }.take(limit)
+    }
+}
+
+class LexiconSource(private val lexicons: Lexicons) : CandidateSource {
+    override val id = "lexicon"
+    override fun suggest(ctx: PredictionContext, limit: Int): List<Hit> {
+        if (ctx.prefix.isEmpty()) return emptyList()
+        val lex = if (ctx.language == PredictLang.SANSKRIT) listOf(lexicons.sanskrit, lexicons.hindi, lexicons.names) else listOf(lexicons.hindi, lexicons.sanskrit, lexicons.names)
+        return lex.flatMapIndexed { i, l -> l.completions(ctx.prefix, limit).map { Hit(it.word, l.weight(it) * (1.0 - 0.15 * i), id) } }
+    }
+}
+
+/**
+ * Compound-word help for Sanskrit: when the typed prefix is itself a known word or stem, offer it joined
+ * with common compound members (धर्म → धर्मशास्त्र, धर्मक्षेत्र). Joining is plain concatenation — correct for
+ * prefixes ending in an inherent-a stem; full sandhi is a roadmap item, so no sandhi is applied or claimed.
+ */
+class CompoundSource(private val lexicons: Lexicons) : CandidateSource {
+    override val id = "compound"
+    override fun suggest(ctx: PredictionContext, limit: Int): List<Hit> {
+        if (ctx.language != PredictLang.SANSKRIT || ctx.prefix.length < 2) return emptyList()
+        val stem = ctx.prefix
+        val last = stem.last()
+        if (last == Dev.VIRAMA || Dev.isMatra(last) && last != 'ा' || last == Dev.VISARGA || last == Dev.ANUSVARA) return emptyList()
+        if (stem !in lexicons.sanskrit && stem !in lexicons.hindi) return emptyList()
+        return lexicons.sanskrit.withTag("cmp", 12).filter { it.word != stem }
+            .map { Hit(stem + it.word, 0.4 * lexicons.sanskrit.weight(it), id) }.take(limit)
+    }
+}
+
+class UserSource(private val user: UserDictionary) : CandidateSource {
+    override val id = "user"
+    override fun suggest(ctx: PredictionContext, limit: Int): List<Hit> {
+        val out = ArrayList<Hit>()
+        ctx.previousWords.lastOrNull()?.let { prev ->
+            val m = user.nextWords(prev); val sum = m.values.sum().coerceAtLeast(1)
+            for ((w, c) in m) if (w.startsWith(ctx.prefix)) out += Hit(w, minOf(1.0, 0.4 + c.toDouble() / sum), id)
+        }
+        if (ctx.prefix.isNotEmpty()) {
+            val lex = user.asLexicon()
+            for (e in lex.completions(ctx.prefix, limit)) out += Hit(e.word, 0.5 * lex.weight(e) + 0.3, id)
+        }
+        return out
+    }
+}
+
+/** Extracts the sentence-so-far context from the text before the cursor. */
+object ContextExtractor {
+    data class Extracted(val previousWords: List<String>, val prefix: String)
+
+    fun fromTextBefore(before: String, maxWords: Int = 3): Extracted {
+        val text = UnicodeText.normalize(before)
+        val sentenceStart = text.indexOfLast { it == Dev.DANDA || it == Dev.DOUBLE_DANDA || it == '.' || it == '?' || it == '!' || it == '\n' } + 1
+        val tail = text.substring(sentenceStart)
+        val endsWithSpace = tail.isEmpty() || tail.last().isWhitespace()
+        val words = tail.split(Regex("[\\s,;:()\"“”]+")).filter { it.isNotEmpty() }
+        val prefix = if (endsWithSpace) "" else words.lastOrNull().orEmpty()
+        val done = if (endsWithSpace) words else words.dropLast(1)
+        return Extracted(done.takeLast(maxWords), prefix)
+    }
+}
