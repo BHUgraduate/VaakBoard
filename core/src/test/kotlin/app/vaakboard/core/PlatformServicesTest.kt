@@ -127,7 +127,8 @@ class PlatformServicesTest {
 
     @Test fun defaultsArePrivateAndSubtle() {
         val d = KeyboardSettings()
-        assertFalse(d.clipboardHistory); assertFalse(d.keySound); assertEquals(HapticStrength.LIGHT, d.haptics)
+        // clipboard history is on so copy/paste works out of the box; its safety lives in the filters, memory-only storage and expiry
+        assertTrue(d.clipboardHistory); assertFalse(d.keySound); assertEquals(HapticStrength.LIGHT, d.haptics)
         assertEquals(ThemeChoice.SYSTEM, d.theme); assertTrue(d.learnFromTyping)
     }
 

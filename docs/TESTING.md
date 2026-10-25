@@ -1,7 +1,7 @@
 # Testing
 
 ```bash
-gradle :core:test          # 140 tests, ≈30 s
+gradle :core:test          # 157 tests, ≈30 s
 ```
 
 ## What the automated suites cover (all in `core/src/test`)

@@ -20,8 +20,9 @@ data class Palette(
 enum class ThemeChoice { SYSTEM, LIGHT, DARK, OLED, HIGH_CONTRAST }
 
 object Themes {
-    val light = Palette("Light", 0xFFD3D6DB.toInt(), 0xFFFFFFFF.toInt(), 0xFFE4E6EA.toInt(), 0xFFAEB3BC.toInt(), 0xFF111318.toInt(), 0xFF4B515C.toInt(), 0xFF1F5FD6.toInt(), 0xFFFFFFFF.toInt(), 0xFFE8EAEE.toInt(), 0xFFB9BDC5.toInt())
-    val dark = Palette("Dark", 0xFF1B1D21.toInt(), 0xFF3A3D44.toInt(), 0xFF4C505A.toInt(), 0xFF2A2C31.toInt(), 0xFFF3F4F6.toInt(), 0xFFB4B9C3.toInt(), 0xFF6FA0FF.toInt(), 0xFF0B1220.toInt(), 0xFF23252A.toInt(), 0xFF3A3D44.toInt())
+    // Warm, calm greys with a single saffron accent — a nod to the script without decoration.
+    val light = Palette("Light", 0xFFE4E1DB.toInt(), 0xFFFFFFFF.toInt(), 0xFFD9D5CC.toInt(), 0xFFCBC7BD.toInt(), 0xFF1B1A17.toInt(), 0xFF5A564E.toInt(), 0xFFB34700.toInt(), 0xFFFFFFFF.toInt(), 0xFFF1EFEA.toInt(), 0xFFB8B3A8.toInt())
+    val dark = Palette("Dark", 0xFF16171A.toInt(), 0xFF33353B.toInt(), 0xFF494C54.toInt(), 0xFF24262B.toInt(), 0xFFF4F3F0.toInt(), 0xFFB9BCC4.toInt(), 0xFFFFB074.toInt(), 0xFF1A0E00.toInt(), 0xFF1E2024.toInt(), 0xFF2C2E33.toInt())
     val oled = Palette("OLED black", 0xFF000000.toInt(), 0xFF1A1A1C.toInt(), 0xFF2C2C30.toInt(), 0xFF101012.toInt(), 0xFFFFFFFF.toInt(), 0xFFB8BCC6.toInt(), 0xFF6FA0FF.toInt(), 0xFF000000.toInt(), 0xFF0A0A0B.toInt(), 0xFF2C2C30.toInt())
     val highContrast = Palette("High contrast", 0xFF000000.toInt(), 0xFFFFFFFF.toInt(), 0xFFFFE066.toInt(), 0xFFD0D0D0.toInt(), 0xFF000000.toInt(), 0xFF202020.toInt(), 0xFFFFE066.toInt(), 0xFF000000.toInt(), 0xFFFFFFFF.toInt(), 0xFF000000.toInt())
 

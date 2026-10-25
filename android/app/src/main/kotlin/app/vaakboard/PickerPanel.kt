@@ -33,6 +33,8 @@ class PickerPanel(context: Context) : LinearLayout(context) {
         fun onSwitchPanel(panel: Panel)
         fun onPaste(text: String)
         fun onPin(text: String, pinned: Boolean)
+        /** android.R.id.selectAll / cut / copy / paste, performed on the focused text field. */
+        fun onEditAction(id: Int)
     }
 
     var listener: Listener? = null
@@ -47,7 +49,9 @@ class PickerPanel(context: Context) : LinearLayout(context) {
         removeAllViews()
         orientation = VERTICAL
         setBackgroundColor(palette.background)
-        layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, heightPx)
+        // The parent is a FrameLayout: its measure code casts params to FrameLayout.LayoutParams, so a plain
+        // ViewGroup.LayoutParams here crashed the panel (it never appeared).
+        layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, heightPx)
 
         val tabScroll = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; setBackgroundColor(palette.stripBackground) }
         tabs = LinearLayout(context).apply { orientation = HORIZONTAL }
@@ -153,6 +157,7 @@ class PickerPanel(context: Context) : LinearLayout(context) {
         content.removeAllViews()
         val col = LinearLayout(context).apply { orientation = VERTICAL; setPadding((12 * d).toInt(), (8 * d).toInt(), (12 * d).toInt(), (8 * d).toInt()) }
         val items = history.visible(now)
+        col.addView(editToolbar())
         val note = when {
             !history.enabled -> "Clipboard history is off. Turn it on in VaakBoard → Clipboard. Passwords, one-time codes and card numbers are never kept."
             items.isEmpty() -> "Nothing here yet. Copied text appears for ${history.ttlMs / 60000} minutes unless you pin it. Nothing leaves your device."
@@ -161,6 +166,17 @@ class PickerPanel(context: Context) : LinearLayout(context) {
         note?.let { col.addView(TextView(context).apply { text = it; textSize = 14f; setTextColor(palette.secondaryLabel) }) }
         for (item in items) col.addView(clipRow(item))
         content.addView(ScrollView(context).apply { addView(col) })
+    }
+
+    private fun editToolbar() = LinearLayout(context).apply {
+        orientation = HORIZONTAL; setPadding(0, 0, 0, (8 * d).toInt())
+        for ((label, id) in listOf("Select all" to android.R.id.selectAll, "Cut" to android.R.id.cut, "Copy" to android.R.id.copy, "Paste" to android.R.id.paste)) {
+            addView(TextView(context).apply {
+                text = label; textSize = 14f; gravity = Gravity.CENTER; setTextColor(palette.label); setTypeface(null, Typeface.BOLD)
+                setBackgroundColor(palette.key); contentDescription = label; isClickable = true
+                setOnClickListener { listener?.onEditAction(id) }
+            }, LayoutParams(0, (44 * d).toInt(), 1f).also { it.setMargins((3 * d).toInt(), 0, (3 * d).toInt(), 0) })
+        }
     }
 
     private fun clipRow(item: ClipboardHistory.Item): View {

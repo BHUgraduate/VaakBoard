@@ -8,6 +8,9 @@ import android.content.IntentFilter
 import android.content.res.Configuration
 import android.inputmethodservice.InputMethodService
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.view.WindowInsets
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
@@ -30,6 +33,7 @@ import app.vaakboard.core.settings.KeyboardSettings
 import app.vaakboard.core.symbols.ClipboardHistory
 import app.vaakboard.core.symbols.RecentList
 import app.vaakboard.core.symbols.VoicePlanner
+import app.vaakboard.core.symbols.VoicePostProcessor
 import app.vaakboard.core.theme.Themes
 import app.vaakboard.core.theme.ThemeChoice
 import app.vaakboard.core.translit.TextConverter
@@ -61,7 +65,9 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
     private var currentInfo: EditorInfo? = null
     private var layoutHeightPx = 0
     private var clipListener: ClipboardManager.OnPrimaryClipChangedListener? = null
-    private var voiceReceiverRegistered = false
+    private var pasteFull: String? = null
+    private var viewWidthDp = 0f
+    private val ui = Handler(Looper.getMainLooper())
 
     override fun onCreate() {
         super.onCreate()
@@ -71,6 +77,8 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
         emojiRecents.load(store.recents("emoji")); symbolRecents.load(store.recents("symbols"))
         clipboard.loadPinned(store.pinnedClips(), System.currentTimeMillis())
         buildSession()
+        VoiceBridge.onResult = { insertPendingVoice() }
+        updateClipboardListener()
     }
 
     private fun buildSession() {
@@ -87,7 +95,22 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
         keyboard = KeyboardView(this).also { it.listener = this }
         picker = PickerPanel(this).also { it.listener = this; it.visibility = View.GONE }
         feedback = Feedback(keyboard)
-        root = FrameLayout(this).apply { addView(keyboard); addView(picker) }
+        root = FrameLayout(this).apply {
+            addView(keyboard, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+            addView(picker)
+            // Draw the keyboard all the way to the bottom edge: pad by the navigation-bar inset and paint that padding
+            // in the keyboard's own colour, so there is no gap or contrasting bar under the keys.
+            setOnApplyWindowInsetsListener { v, insets ->
+                val (l, b, r) = if (Build.VERSION.SDK_INT >= 30) {
+                    val i = insets.getInsets(WindowInsets.Type.navigationBars() or WindowInsets.Type.displayCutout())
+                    Triple(i.left, i.bottom, i.right)
+                } else {
+                    @Suppress("DEPRECATION") Triple(insets.systemWindowInsetLeft, insets.systemWindowInsetBottom, insets.systemWindowInsetRight)
+                }
+                v.setPadding(l, 0, r, b)
+                insets
+            }
+        }
         applySettings()
         return root
     }
@@ -103,7 +126,7 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
         val kind = attribute?.let { FieldKindMapper.fieldKind(it.inputType, it.imeOptions) } ?: FieldKind.NO_SUGGESTIONS
         session.fieldKind = kind
         session.incognito = attribute?.let { FieldKindMapper.isIncognito(it.imeOptions) } ?: false
-        fieldCtx = FieldLayoutContext(kind, attribute?.let { FieldKindMapper.enterAction(it.imeOptions) } ?: app.vaakboard.core.privacy.EnterAction.RETURN, settings.scholarMode)
+        fieldCtx = FieldLayoutContext(kind, attribute?.let { FieldKindMapper.enterAction(it.imeOptions) } ?: app.vaakboard.core.privacy.EnterAction.RETURN, settings.scholarMode, settings.devanagariHints)
         // Number and phone fields open on the numbers layer; everything else on letters.
         layer = if (kind == FieldKind.NUMBER || kind == FieldKind.PHONE) Layer.NUMBERS else defaultLayer()
         panel = Panel.NONE
@@ -114,8 +137,9 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
         super.onStartInputView(info, restarting)
         reloadIfChangedElsewhere()
         store.tipsShown = store.tipsShown + 1
-        updateClipboardListener()
+        pullCurrentClip()
         refreshLayout()
+        ui.postDelayed({ insertPendingVoice() }, 250)         // dictation that finished while the editor was away
     }
 
     /** Settings (and dictionary erase/import) happen in another activity of the same process: pick up the changes here. */
@@ -138,11 +162,6 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
         super.onFinishInput()
     }
 
-    override fun onFinishInputView(finishingInput: Boolean) {
-        removeClipboardListener()
-        super.onFinishInputView(finishingInput)
-    }
-
     override fun onUpdateSelection(oSS: Int, oSE: Int, nSS: Int, nSE: Int, cS: Int, cE: Int) {
         super.onUpdateSelection(oSS, oSE, nSS, nSE, cS, cE)
         // Our own edits also arrive here. A real external move is: we think we are composing, but the editor says the
@@ -159,7 +178,7 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
     override fun onDestroy() {
         session.flush(); store.saveDictionary(user)
         removeClipboardListener()
-        if (voiceReceiverRegistered) { unregisterReceiver(voiceReceiver); voiceReceiverRegistered = false }
+        VoiceBridge.onResult = null
         super.onDestroy()
     }
 
@@ -195,7 +214,16 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
         refreshStrip()
     }
 
-    override fun onStripPick(item: StripItem) { feedback.key(null); session.pick(item); refreshStrip() }
+    override fun onViewWidth(widthDp: Float) {
+        if (kotlin.math.abs(widthDp - viewWidthDp) > 1f) { viewWidthDp = widthDp; refreshLayout() }   // responsive to the real window width
+    }
+
+    override fun onStripPick(item: StripItem) {
+        feedback.key(null)
+        val full = pasteFull
+        if (item.text.startsWith(PASTE_PREFIX) && full != null) session.insert(full) else session.pick(item)
+        refreshStrip()
+    }
 
     private fun press(a: KeyAction) {
         when (a) {
@@ -251,21 +279,25 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
             smartDanda = settings.smartDanda; devanagariDigits = settings.devanagariDigits
         }
         session.autoCapitalize = settings.autoCapitalize
-        fieldCtx = fieldCtx.copy(scholar = settings.scholarMode)
+        fieldCtx = fieldCtx.copy(scholar = settings.scholarMode, devanagariHints = settings.devanagariHints)
+        root.setBackgroundColor(keyboard.palette.background)
+        styleNavigationBar()
         clipboard.enabled = settings.clipboardHistory; clipboard.ttlMs = settings.clipboardMinutes * 60_000L
     }
 
     private fun refreshLayout() {
         if (!::keyboard.isInitialized) return
         val dm = resources.displayMetrics
+        val widthDp = if (viewWidthDp > 0f) viewWidthDp else dm.widthPixels / dm.density
         val metrics = DeviceMetrics(
-            widthDp = dm.widthPixels / dm.density, heightDp = dm.heightPixels / dm.density,
+            widthDp = widthDp, heightDp = dm.heightPixels / dm.density,
             fontScale = resources.configuration.fontScale,
         )
         val shown = if (shift.isUpper) true else false
         val effectiveLayer = if (layer == Layer.ALPHA && session.settings.mode == InputMode.DEVANAGARI) Layer.INSCRIPT else layer
         val def = Layouts.forState(session.settings.mode, effectiveLayer, shown, settings.numberRow, fieldCtx)
         val computed = LayoutEngine.compute(def, metrics, settings.toLayoutPrefs())
+        keyboard.shiftMode = when (shift.mode) { ShiftState.Mode.OFF -> 0; ShiftState.Mode.ONCE -> 1; ShiftState.Mode.LOCK -> 2 }
         keyboard.layout = computed
         layoutHeightPx = (computed.heightDp * dm.density).toInt()
         if (panel != Panel.NONE) showPanel(panel) else { keyboard.visibility = View.VISIBLE; picker.visibility = View.GONE }
@@ -274,15 +306,30 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
 
     private fun refreshStrip() {
         if (!::keyboard.isInitialized) return
-        keyboard.strip = session.strip()
+        var items = session.strip(12)
+        pasteFull = null
+        if (items.isEmpty() && settings.clipboardHistory && FieldPolicy.of(session.fieldKind, session.incognito).captureClipboard) {
+            // a just-copied piece of text is offered as a one-tap paste chip
+            clipboard.visible(System.currentTimeMillis()).firstOrNull { System.currentTimeMillis() - it.addedAt < PASTE_CHIP_MS }?.let {
+                pasteFull = it.text
+                items = listOf(StripItem(PASTE_PREFIX + it.text.replace('\n', ' ').take(24) + if (it.text.length > 24) "…" else "", StripKind.PREDICTION))
+            }
+        }
+        keyboard.strip = items
         keyboard.tip = if (keyboard.strip.isEmpty() && settings.predictions && store.tipsShown < TIPS.size * 3) TIPS[(store.tipsShown / 3) % TIPS.size] else null
     }
 
     private fun showPanel(p: Panel) {
         panel = p
-        picker.show(p, keyboard.palette, layoutHeightPx, emojiRecents, symbolRecents, clipboard, System.currentTimeMillis())
-        keyboard.visibility = View.INVISIBLE
-        picker.visibility = View.VISIBLE
+        try {
+            picker.show(p, keyboard.palette, layoutHeightPx, emojiRecents, symbolRecents, clipboard, System.currentTimeMillis())
+            keyboard.visibility = View.INVISIBLE
+            picker.visibility = View.VISIBLE
+        } catch (e: Exception) {
+            // A broken panel must never take the keyboard down with it.
+            panel = Panel.NONE; picker.visibility = View.GONE; keyboard.visibility = View.VISIBLE
+            Toast.makeText(this, "Couldn't open that panel", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun closePanel() { panel = Panel.NONE; picker.visibility = View.GONE; keyboard.visibility = View.VISIBLE; refreshLayout() }
@@ -295,6 +342,7 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
         feedback.key(null)
     }
     override fun onBackspace() { session.onBackspace() }
+    override fun onEditAction(id: Int) { currentInputConnection?.performContextMenuAction(id); if (id == android.R.id.paste) closePanel() }
     override fun onClose() = closePanel()
     override fun onSwitchPanel(panel: Panel) = showPanel(panel)
     override fun onPaste(text: String) { session.insert(text); closePanel() }
@@ -309,15 +357,23 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
         removeClipboardListener()
         if (!settings.clipboardHistory) return
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        val l = ClipboardManager.OnPrimaryClipChangedListener {
-            val clip = cm.primaryClip ?: return@OnPrimaryClipChangedListener
-            if (clip.itemCount == 0) return@OnPrimaryClipChangedListener
+        val l = ClipboardManager.OnPrimaryClipChangedListener { captureClip(cm) }
+        cm.addPrimaryClipChangedListener(l); clipListener = l
+    }
+
+    private fun captureClip(cm: ClipboardManager) {
+        try {
+            val clip = cm.primaryClip ?: return
+            if (clip.itemCount == 0) return
             val sensitive = clip.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) == true
             val allowed = FieldPolicy.of(session.fieldKind, session.incognito).captureClipboard
             clipboard.add(clip.getItemAt(0).coerceToText(this).toString(), System.currentTimeMillis(), sensitive || !allowed)
-        }
-        cm.addPrimaryClipChangedListener(l); clipListener = l
+            refreshStrip()
+        } catch (_: Exception) { /* reading the clipboard can be refused; typing must not care */ }
     }
+
+    /** Catch up on anything copied while another app had focus. */
+    private fun pullCurrentClip() { if (settings.clipboardHistory) captureClip(getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager) }
 
     private fun removeClipboardListener() {
         clipListener?.let { (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).removePrimaryClipChangedListener(it) }
@@ -326,15 +382,6 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
 
     // ---- voice ---------------------------------------------------------------------------------------------------------------------------
 
-    private val voiceReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            val text = intent.getStringExtra(VoiceActivity.EXTRA_TEXT) ?: return
-            val plan = VoicePlanner.plan(session.settings.mode, voiceLocales)
-            val out = if (plan.convertToIast) TextConverter().devanagariToIast(text) else text
-            session.insert("$out ")
-            refreshStrip()
-        }
-    }
     /** Languages the device's recogniser reports. Empty = unknown, and the planner then never assumes Sanskrit exists. */
     private var voiceLocales: Set<String> = emptySet()
 
@@ -350,18 +397,41 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
 
     private fun startVoice() {
         if (voiceLocales.isEmpty()) queryVoiceLanguages()
-        if (!voiceReceiverRegistered) {
-            val f = IntentFilter(VoiceActivity.ACTION_RESULT)
-            if (Build.VERSION.SDK_INT >= 33) registerReceiver(voiceReceiver, f, Context.RECEIVER_NOT_EXPORTED) else registerReceiver(voiceReceiver, f)
-            voiceReceiverRegistered = true
-        }
         val plan = VoicePlanner.plan(session.settings.mode, voiceLocales)
         plan.notice?.let { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
         startActivity(Intent(this, VoiceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(VoiceActivity.EXTRA_LOCALE, plan.localeTag))
     }
 
+    /** Insert dictation once the editor is back. Held (not dropped) while there is no live input connection. */
+    private fun insertPendingVoice() {
+        if (VoiceBridge.pending == null) return
+        if (currentInputConnection == null || !isInputViewShown) return        // try again when the field regains focus
+        val raw = VoiceBridge.take() ?: return
+        val text = VoicePostProcessor(user = user).process(raw, session.settings.mode)
+        session.insert("$text ")
+        refreshStrip()
+    }
+
+    /** The system bar under the keys takes the keyboard's colour (and light/dark icons) so the keyboard reaches the screen edge. */
+    private fun styleNavigationBar() {
+        val w = window?.window ?: return
+        try {
+            w.navigationBarColor = keyboard.palette.background
+            if (Build.VERSION.SDK_INT >= 29) w.isNavigationBarContrastEnforced = false
+            val light = keyboard.palette === Themes.light
+            if (Build.VERSION.SDK_INT >= 30) {
+                w.insetsController?.setSystemBarsAppearance(
+                    if (light) android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS else 0,
+                    android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+                )
+            }
+        } catch (_: Exception) { /* cosmetic only */ }
+    }
+
     companion object {
         private const val KeyCharacterMapCombining = 0x80000000.toInt()
+        private const val PASTE_PREFIX = "📋 "
+        private const val PASTE_CHIP_MS = 3 * 60_000L
         /** One-line discovery hints shown (a few times each) when the suggestion strip would otherwise be empty. */
         private val TIPS = listOf(
             "Try: namaste mera naam abhishek hai",

@@ -14,9 +14,9 @@ A keyboard sees everything. VaakBoard is built so that this is not a risk you ha
 | data | where | when written | erase |
 |---|---|---|---|
 | settings | app-private SharedPreferences | on change | uninstall / clear data |
-| personal dictionary (words you added, words learned, custom transliterations, shortcuts, language choices, next-word pairs) | `files/user_dictionary.tsv`, app-private, plain text you can export and read | when the keyboard hides, never per keystroke | Settings → Privacy → Erase learned words; Dictionary → remove |
+| personal dictionary (words you added, words learned, **typed-word history** of up to 4,000 words with the letters you typed for them, custom transliterations, shortcuts, language choices, next-word pairs) | `files/user_dictionary.tsv`, app-private, plain text you can export and read | when the keyboard hides, never per keystroke | Settings → Privacy → Erase learned words; Dictionary → remove |
 | pinned clips, recent emoji/symbols | app-private SharedPreferences | on change | remove / clear |
-| clipboard history (opt-in) | **memory only**, expires (default 60 min) | – | disappears when the keyboard process ends |
+| clipboard history (on by default, can be turned off) | **memory only**, expires (default 60 min) | – | disappears when the keyboard process ends |
 
 Typed text is **not** logged, cached or stored; only individual *words* the user actually committed are counted, and only when learning is allowed.
 
@@ -27,7 +27,7 @@ Editors that set `IME_FLAG_NO_PERSONALIZED_LEARNING` (incognito tabs, private mo
 `TYPE_NULL` editors are treated as no-suggestion.
 
 ## Clipboard
-Off by default. When on: skips clips marked sensitive by Android, clips copied in sensitive fields, and anything that looks like an OTP/PIN,
+On by default so copy/paste works out of the box (Settings → Clipboard turns it off). It skips clips marked sensitive by Android, clips copied in sensitive fields, and anything that looks like an OTP/PIN,
 card number (Luhn), API token or private key. Unpinned clips expire; only clips you pin are persisted.
 
 ## Failure behaviour

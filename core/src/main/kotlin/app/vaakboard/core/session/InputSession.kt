@@ -64,6 +64,7 @@ class InputSession(
     private companion object {
         val SCHEMES = setOf("http", "https", "ftp", "file", "mailto")
         const val NEAR_TIE = 0.45
+        const val MAX_CANDIDATES = 6
     }
 
     private fun applyPolicy() { user.learningEnabled = policy.learn }
@@ -147,7 +148,7 @@ class InputSession(
 
     // ===== suggestion strip ========================================================================================
 
-    fun strip(limit: Int = 5): List<StripItem> = try {
+    fun strip(limit: Int = 12): List<StripItem> = try {
         when {
             direct -> emptyList()
             roman.isNotEmpty() -> composingStrip(limit)
@@ -166,11 +167,13 @@ class InputSession(
             else if (top?.isLatin == true && item.kind == StripKind.CANDIDATE) user.recordLanguageChoice(r, false)
             val alts = candidates
             val prevWord = previousWord(beforeComposing())
+            if (policy.learn) user.recordHistory(item.text, r)
             editor.commit(item.text + space)
             if (item.kind != StripKind.LATIN) learnSequence(item.text, prevWord)
             last = CommitRecord(r, item.text, space, null, item.kind == StripKind.LATIN, alts)
             resetBuffers()
         } else if (english.isNotEmpty()) {
+            if (policy.learn) user.recordHistory(item.text, english.toString())
             editor.commit(item.text + space); resetBuffers(); last = null
         } else {
             val ctx = ContextExtractor.fromTextBefore(editor.textBefore(120))
@@ -308,6 +311,7 @@ class InputSession(
         val alts = candidates
         val nearTie = !chosen.isLatin && alts.any { it.isLatin && it.score > -1.0 && it.score >= chosen.score - NEAR_TIE }
         val prevWord = previousWord(beforeComposing())
+        if (policy.learn && user.shortcutFor(r) == null) user.recordHistory(if (chosen.isLatin) r else text, r)
         val flipPrev = chosen.isLatin && user.shortcutFor(r) == null && isUnambiguouslyEnglish(alts) && canFlipPrevious()
         if (flipPrev) {
             val prev = last!!
@@ -388,6 +392,7 @@ class InputSession(
             corrector.level = settings.autocorrect
             corrector.correctEnglish(w)?.let { from = w; text = it.replacement }
         }
+        if (policy.learn && from == null) user.recordHistory(text, w)
         editor.commit(text + trailing)
         last = CommitRecord(w, text, trailing, from, true, emptyList())
         resetBuffers()
@@ -397,20 +402,22 @@ class InputSession(
 
     private fun composingStrip(limit: Int): List<StripItem> {
         val out = ArrayList<StripItem>()
+        fun add(item: StripItem) { if (out.size < limit && out.none { it.text == item.text }) out += item }
         val def = defaultCandidate()
         val ordered = listOfNotNull(def) + candidates.filter { it != def }
         for ((i, c) in ordered.withIndex()) {
-            if (out.size >= limit) break
-            if (c.isLatin && c.score < -2.0 && c !== def) { continue }  // never offered unless it is plausible English or chosen
-            out += StripItem(c.text, if (c.isLatin) StripKind.LATIN else StripKind.CANDIDATE, isDefault = i == 0)
+            if (out.size >= MAX_CANDIDATES) break
+            if (c.isLatin && c.score < -2.0 && c !== def) continue     // never offered unless plausible English or chosen
+            add(StripItem(c.text, if (c.isLatin) StripKind.LATIN else StripKind.CANDIDATE, isDefault = i == 0))
         }
-        if (out.none { it.kind == StripKind.LATIN } && settings.mixedLanguage && out.size < limit + 1) out += StripItem(roman.toString(), StripKind.LATIN)
+        if (out.none { it.kind == StripKind.LATIN } && settings.mixedLanguage) add(StripItem(roman.toString(), StripKind.LATIN))
+        // words this person has typed before that start like what is being typed
+        if (policy.suggest) for (h in user.historyFor(roman.toString(), 6)) add(StripItem(h.text, StripKind.COMPLETION))
         if (settings.predictions && policy.suggest && settings.mode != InputMode.IAST) {
             val lead = ordered.firstOrNull { !it.isLatin }?.text
             if (lead != null) {
                 val ctx = ContextExtractor.fromTextBefore(beforeComposing())
-                val preds = predictor.predict(PredictionContext(ctx.previousWords, lead, lang()), 3)
-                for (p in preds) if (out.none { it.text == p.text }) out += StripItem(p.text, StripKind.COMPLETION)
+                for (p in predictor.predict(PredictionContext(ctx.previousWords, lead, lang()), 8)) add(StripItem(p.text, StripKind.COMPLETION))
             }
         }
         return out
@@ -418,15 +425,21 @@ class InputSession(
 
     private fun englishStrip(limit: Int): List<StripItem> {
         val w = english.toString()
-        val comp = predictor.englishCompletions(w, limit)
-        return (listOf(StripItem(w, StripKind.LATIN, true)) + comp.map { StripItem(it, StripKind.COMPLETION) }).distinctBy { it.text }.take(limit)
+        val items = ArrayList<StripItem>()
+        items += StripItem(w, StripKind.LATIN, true)
+        if (policy.suggest) user.historyFor(w, 5).forEach { items += StripItem(it.text, StripKind.COMPLETION) }
+        predictor.englishCompletions(w, 10).forEach { items += StripItem(it, StripKind.COMPLETION) }
+        return items.distinctBy { it.text }.take(limit)
     }
 
     private fun predictionStrip(limit: Int): List<StripItem> {
         if (settings.mode == InputMode.ENGLISH) return emptyList()
         val ctx = ContextExtractor.fromTextBefore(editor.textBefore(120))
         if (ctx.previousWords.isEmpty() && ctx.prefix.isEmpty()) return emptyList()
-        return predictor.predict(PredictionContext(ctx.previousWords, ctx.prefix, lang()), limit).map { StripItem(it.text, StripKind.PREDICTION) }
+        val out = ArrayList<StripItem>()
+        if (ctx.prefix.isNotEmpty()) user.historyFor(ctx.prefix, 5).forEach { out += StripItem(it.text, StripKind.PREDICTION) }
+        predictor.predict(PredictionContext(ctx.previousWords, ctx.prefix, lang()), limit).forEach { out += StripItem(it.text, StripKind.PREDICTION) }
+        return out.distinctBy { it.text }.take(limit)
     }
 
     private fun lang() = if (settings.mode == InputMode.SANSKRIT) PredictLang.SANSKRIT else PredictLang.HINDI

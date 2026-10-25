@@ -36,6 +36,7 @@ data class KeyDef(
     val style: KeyStyle = KeyStyle.LETTER,
     val longPress: List<String> = emptyList(),
     val hint: String? = null,           // small secondary label in the key's corner (e.g. the top-row digit)
+    val subHint: String? = null,        // tiny Devanagari equivalent of a Latin letter (learning aid, optional)
     val a11yLabel: String = label,
 )
 

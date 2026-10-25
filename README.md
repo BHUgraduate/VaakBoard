@@ -5,7 +5,7 @@
 fighting the keyboard. Nothing you type ever leaves your device.
 
 > **Status: v0.1 — a tested engine and a complete-but-never-run Android shell.**
-> The typing engine (`core/`) is finished, has 140 automated tests, and was exercised keystroke-by-keystroke on realistic text.
+> The typing engine (`core/`) is finished, has 157 automated tests, and was exercised keystroke-by-keystroke on realistic text.
 > The Android app (`android/`) is written and type-checks against the Android 15 API, but **has not been built into an APK or run on a
 > device or emulator** — the environment it was written in cannot reach Google's Android SDK. There is no iOS app yet. Read
 > [What is and isn't verified](#what-is-and-isnt-verified) before trusting any claim in this file.
@@ -20,18 +20,18 @@ fighting the keyboard. Nothing you type ever leaves your device.
 | **IAST** | First-class: every IAST letter on its own layer *and* long-press on the Latin keys; an IAST **output** mode (`samskrtam`→saṃskṛtam). |
 | **Five input modes** | Hindi · Sanskrit · English · IAST · Devanagari (standard InScript). One tap or swipe on the language key to switch. |
 | **Mixed typing** | `aaj I am studying Sanskrit grammar.` → आज I am studying Sanskrit grammar. English stays English; e-mails and URLs are restored to Latin automatically. |
-| **Prediction** | Pluggable sources: n-gram, known phrases/verses, Sanskrit case/verb grammar, compound completion, personal vocabulary. `रामः` → `वनं` → `गच्छति`. |
+| **Prediction & word history** | Pluggable sources: n-gram, known phrases/verses, Sanskrit case/verb grammar, compound completion, personal vocabulary. Every word you type is remembered on-device and offered again from its first letters (Latin or Devanagari). A scrollable chip strip shows up to 12 suggestions; ⌄ opens them all. |
 | **Autocorrect that does little** | Never touches dictionary words, compounds, names, Vedic marks or long words. Ambiguous fixes are skipped. Backspace undoes any correction and teaches it to leave the word alone. |
 | **Gestures** | Slide on space to move the cursor · slide left on ⌫ to delete words · hold ⌫ to repeat (then word-wise) · slide on the language key to change language · long-press with magnifier for IAST/alternates · double-space → । |
-| **Layers & panels** | Letters, numbers, symbols, IAST, InScript · emoji (≈210), ≈390 scholarly symbols in 9 categories (Indic & Vedic marks, IAST/ISO letters, punctuation, currency, math, arrows, Greek, IPA, sub/superscripts), clipboard history. |
+| **Layers & panels** | Letters, numbers, symbols, IAST, InScript · emoji (≈210), ≈390 scholarly symbols in 9 categories (Indic & Vedic marks, IAST/ISO letters, punctuation, currency, math, arrows, Greek, IPA, sub/superscripts), clipboard history with Select all / Cut / Copy / Paste and a one-tap paste chip. |
 | **Phone → tablet** | Adaptive geometry: one-handed, key-width caps and centring on tablets, optional split on landscape tablets, font-scale aware. |
-| **Voice** | Hands off to the device's speech recogniser. Honest about Sanskrit: if the device has no Sanskrit recogniser it says so and dictates in Hindi. |
+| **Voice** | Hands off to the device's speech recogniser; the result is held until the text field is back, then inserted. Honest about Sanskrit: if the device has no Sanskrit recogniser it says so, dictates in Hindi, and snaps unknown words to known Sanskrit ones. |
 | **Privacy** | No INTERNET permission. Password/e-mail/URL/number fields get a plain keyboard with no learning. No backups. See [docs/PRIVACY.md](docs/PRIVACY.md). |
 
 ## Repository layout
 
 ```
-core/       Pure Kotlin/JVM. All typing intelligence. No Android imports. 140 tests. This is the product.
+core/       Pure Kotlin/JVM. All typing intelligence. No Android imports. 157 tests. This is the product.
 android/    Thin Android IME shell: InputMethodService, canvas keyboard view, panels, settings/onboarding.
 docs/       Architecture, transliteration & Unicode decisions, privacy, dictionaries, testing, roadmap.
 tools/      gen_hindi_verbs.py — generates the Hindi verb-inflection lexicon.

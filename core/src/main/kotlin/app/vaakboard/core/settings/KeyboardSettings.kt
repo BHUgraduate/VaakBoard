@@ -40,7 +40,8 @@ data class KeyboardSettings(
     val soundVolume: Float = 0.3f,
     // Privacy, dictionary, clipboard
     val learnFromTyping: Boolean = true,
-    val clipboardHistory: Boolean = false,
+    val clipboardHistory: Boolean = true,
+    val devanagariHints: Boolean = true,
     val clipboardMinutes: Int = 60,
 ) {
     fun toSession(base: SessionSettings = SessionSettings()) = base.copy(
@@ -63,6 +64,7 @@ data class KeyboardSettings(
         "scholarMode" to scholarMode.toString(), "haptics" to haptics.name, "keySound" to keySound.toString(),
         "soundVolume" to soundVolume.toString(), "learnFromTyping" to learnFromTyping.toString(),
         "clipboardHistory" to clipboardHistory.toString(), "clipboardMinutes" to clipboardMinutes.toString(),
+        "devanagariHints" to devanagariHints.toString(),
     )
 
     companion object {
@@ -97,6 +99,7 @@ data class KeyboardSettings(
                 soundVolume = get("soundVolume", d.soundVolume) { it.toFloat().coerceIn(0f, 1f) },
                 learnFromTyping = get("learnFromTyping", d.learnFromTyping) { it.toBooleanStrict() },
                 clipboardHistory = get("clipboardHistory", d.clipboardHistory) { it.toBooleanStrict() },
+                devanagariHints = get("devanagariHints", d.devanagariHints) { it.toBooleanStrict() },
                 clipboardMinutes = get("clipboardMinutes", d.clipboardMinutes) { it.toInt().coerceIn(5, 24 * 60) },
             )
         }
@@ -120,6 +123,7 @@ object SettingsSchema {
         SettingItem("Appearance", "largeKeys", "Large keys", "Bigger keys and labels", SettingKind.TOGGLE),
         SettingItem("Appearance", "handMode", "One-handed mode", "Shift the keyboard toward one side (phones)", SettingKind.CHOICE, HandMode.entries.map { it.name }),
         SettingItem("Appearance", "keyPreview", "Key magnifier", "Show a larger preview of the key under your thumb", SettingKind.TOGGLE),
+        SettingItem("Appearance", "devanagariHints", "Devanagari hints on keys", "Show the Devanagari letter a key types, in small print", SettingKind.TOGGLE),
         SettingItem("Appearance", "reduceMotion", "Reduce motion", "Turn off key and panel animations", SettingKind.TOGGLE),
         SettingItem("Typing", "autocorrect", "Autocorrect", "Off, conservative, or normal. Sanskrit words are protected in every mode", SettingKind.CHOICE, CorrectionLevel.entries.map { it.name }),
         SettingItem("Typing", "predictions", "Suggestions", "Next-word and completion suggestions", SettingKind.TOGGLE),
@@ -139,7 +143,7 @@ object SettingsSchema {
         SettingItem("Privacy", "learnFromTyping", "Learn from my typing", "Words you use are remembered on this device only. Never in password, email, URL or number fields", SettingKind.TOGGLE),
         SettingItem("Privacy", "clearLearned", "Erase learned words", "Removes everything VaakBoard learned (your added words stay)", SettingKind.ACTION),
         SettingItem("Dictionary", "dictionary", "Personal dictionary", "Add, remove, import and export your words and shortcuts", SettingKind.ACTION),
-        SettingItem("Clipboard", "clipboardHistory", "Clipboard history", "Off by default. Passwords, codes and sensitive clips are never kept", SettingKind.TOGGLE),
+        SettingItem("Clipboard", "clipboardHistory", "Clipboard history", "Copied text is kept in memory only, for a limited time. Passwords, codes and sensitive clips are never kept", SettingKind.TOGGLE),
         SettingItem("Clipboard", "clipboardMinutes", "Keep clips for", "Unpinned clips expire (minutes)", SettingKind.SLIDER, min = 5f, max = 1440f),
         SettingItem("About VaakBoard", "about", "About, licences and privacy", "", SettingKind.ACTION),
     )

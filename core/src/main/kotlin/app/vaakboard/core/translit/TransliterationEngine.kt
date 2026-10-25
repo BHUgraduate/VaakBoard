@@ -136,7 +136,7 @@ class TransliterationEngine(
 
     companion object {
         const val RULE_SCORE = -0.08
-        private const val PRUNE_GAP = 0.4
+        private const val PRUNE_GAP = 0.8
         private const val AGREEMENT_BONUS = 0.12
 
         /** Letters, combining marks, and the few punctuation characters ITRANS/IAST put inside words. */

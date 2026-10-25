@@ -10,6 +10,8 @@ data class FieldLayoutContext(
     val enter: EnterAction = EnterAction.RETURN,
     /** Scholar mode: a key on the bottom row opens the IAST layer (ā ī ū ṛ ṝ ḷ ḹ ṅ ñ ṭ ḍ ṇ ś ṣ ṃ ḥ). */
     val scholar: Boolean = false,
+    /** Show the small Devanagari equivalent on Latin keys in Hindi/Sanskrit mode. */
+    val devanagariHints: Boolean = true,
 ) {
     val enterLabel: String get() = when (enter) {
         EnterAction.RETURN -> "↵"; EnterAction.GO -> "Go"; EnterAction.SEARCH -> "Search"
@@ -20,11 +22,19 @@ data class FieldLayoutContext(
 
 /** Builds the key layers. Pure data: the same definitions drive rendering, hit-testing, accessibility and tests. */
 object Layouts {
-    private fun letter(c: String, mode: InputMode, shift: Boolean, hint: String? = null): KeyDef {
+    /** The Devanagari a plain Latin key produces in Hindi/Sanskrit mode — shown small so newcomers never wonder which key to press. */
+    private val devHint = mapOf(
+        "a" to "अ", "b" to "ब", "c" to "च", "d" to "द", "e" to "ए", "f" to "फ़", "g" to "ग", "h" to "ह", "i" to "इ", "j" to "ज",
+        "k" to "क", "l" to "ल", "m" to "म", "n" to "न", "o" to "ओ", "p" to "प", "q" to "क़", "r" to "र", "s" to "स", "t" to "त",
+        "u" to "उ", "v" to "व", "w" to "व", "x" to "क्ष", "y" to "य", "z" to "ज़",
+    )
+
+    private fun letter(c: String, mode: InputMode, shift: Boolean, hint: String? = null, showDev: Boolean = true): KeyDef {
         val out = if (shift) c.uppercase() else c
+        val sub = if (showDev && (mode == InputMode.HINDI || mode == InputMode.SANSKRIT)) devHint[c] else null
         return KeyDef(
             id = "k_$c", label = out, action = KeyAction.Text(out), longPress = LongPress.forKey(c, mode, shift, hint),
-            hint = hint, a11yLabel = out,
+            hint = hint, subHint = sub, a11yLabel = out,
         )
     }
 
@@ -34,9 +44,9 @@ object Layouts {
     private val topRowDigits = "1234567890"
 
     fun alpha(mode: InputMode, shift: Boolean, numberRow: Boolean, fc: FieldLayoutContext = FieldLayoutContext()): LayerDef {
-        val r1 = "qwertyuiop".mapIndexed { i, c -> letter(c.toString(), mode, shift, if (!numberRow) topRowDigits[i].toString() else null) }
-        val r2 = "asdfghjkl".map { letter(it.toString(), mode, shift) }
-        val r3 = "zxcvbnm".map { letter(it.toString(), mode, shift) }
+        val r1 = "qwertyuiop".mapIndexed { i, c -> letter(c.toString(), mode, shift, if (!numberRow) topRowDigits[i].toString() else null, fc.devanagariHints) }
+        val r2 = "asdfghjkl".map { letter(it.toString(), mode, shift, null, fc.devanagariHints) }
+        val r3 = "zxcvbnm".map { letter(it.toString(), mode, shift, null, fc.devanagariHints) }
         val rows = ArrayList<RowDef>()
         if (numberRow) rows += RowDef(topRowDigits.map { KeyDef("n_$it", it.toString(), KeyAction.Text(it.toString()), style = KeyStyle.LETTER) })
         rows += RowDef(r1)
@@ -84,9 +94,11 @@ object Layouts {
         val t = { s: String -> KeyDef("t_$s", s, KeyAction.Text(s), longPress = LongPress.symbolAlternates(s)) }
         val rows = listOf(
             RowDef(listOf("[", "]", "{", "}", "#", "%", "^", "*", "+", "=").map(t)),
-            RowDef(listOf("_", "\\", "|", "~", "<", ">", "$", "€", "£", "•").map(t)),
-            RowDef(listOf(fn("num", "123", KeyAction.GoLayer(Layer.NUMBERS), 1.5f, "Numbers")) +
-                listOf("।", "॥", "…", "°", "§").map(t) + fn("bksp", "⌫", KeyAction.Backspace, 1.5f, "Delete")),
+            RowDef(listOf("_", "\\", "|", "~", "<", ">", "$", "€", "£", "¥").map(t)),
+            RowDef(listOf(fn("num", "123", KeyAction.GoLayer(Layer.NUMBERS), 1.4f, "Numbers")) +
+                listOf("`", "।", "॥", "…", "•", "°").map(t) +
+                fn("picker", "Ω", KeyAction.GoPanel(Panel.SYMBOL_PICKER), 1.1f, "More symbols, Vedic marks and scholarly characters") +
+                fn("bksp", "⌫", KeyAction.Backspace, 1.4f, "Delete")),
             bottomRow(mode, Layer.ALPHA, "ABC", "Letters", fc),
         )
         return LayerDef(Layer.SYMBOLS, rows)

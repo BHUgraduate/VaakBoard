@@ -24,6 +24,10 @@ class UserDictionary(var learningEnabled: Boolean = true) {
     private var clock = 0L
     private var cachedLexicon: Lexicon? = null
 
+    /** A word the person typed, with the Roman letters they typed to get it (so "abhi" can offer "अभिषेक"). */
+    data class HistoryEntry(val text: String, var roman: String, var fineRoman: String, var count: Int, var last: Long)
+    private val history = LinkedHashMap<String, HistoryEntry>()
+
     private fun touch() { cachedLexicon = null }
 
     // ---- vocabulary -----------------------------------------------------------------------------------
@@ -43,11 +47,47 @@ class UserDictionary(var learningEnabled: Boolean = true) {
 
     fun removeWord(word: String) {
         val w = UnicodeText.normalize(word)
-        words.remove(w); neverCorrect.remove(w); touch()
+        words.remove(w); neverCorrect.remove(w); history.remove(w); touch()
     }
 
     fun contains(word: String) = UnicodeText.normalize(word) in words
     fun allWords(): List<Pair<String, WordStat>> = words.entries.map { it.key to it.value }
+
+    // ---- typed-word history ---------------------------------------------------------------------------------------
+
+    /**
+     * Remember a word that was just committed so it is offered again the next time its first letters are typed.
+     * Works for Latin and Devanagari words alike. Digits, e-mail/URL-like tokens and one-letter words are never kept.
+     */
+    fun recordHistory(text: String, roman: String = text) {
+        if (!learningEnabled) return
+        val t = UnicodeText.normalize(text.trim())
+        if (t.length < 2 || t.length > MAX_WORD || t.any { it.isDigit() || it in "@/:\\#" || it.isWhitespace() }) return
+        val r = roman.trim().lowercase().ifEmpty { t.lowercase() }
+        val e = history.getOrPut(t) { HistoryEntry(t, r, RomanFold.fine(r), 0, 0) }
+        e.count++; e.last = ++clock
+        if (r != e.roman) { e.roman = r; e.fineRoman = RomanFold.fine(r) }
+        if (history.size > MAX_HISTORY) evictHistory()
+    }
+
+    /** Previously typed words whose text or typed Roman letters start with [typed], best (frequent + recent) first. */
+    fun historyFor(typed: String, limit: Int = 6): List<HistoryEntry> {
+        val t = typed.trim().lowercase()
+        if (t.isEmpty()) return emptyList()
+        val f = RomanFold.fine(t)
+        return history.values.asSequence()
+            .filter { it.text.lowercase().startsWith(t) || it.roman.startsWith(t) || (f.length >= 2 && it.fineRoman.startsWith(f)) }
+            .sortedByDescending { it.count * 3L + it.last / 4 }
+            .take(limit).toList()
+    }
+
+    fun historySize() = history.size
+    fun forgetHistory(text: String) { history.remove(UnicodeText.normalize(text)) }
+
+    private fun evictHistory() {
+        val drop = history.values.sortedBy { it.count * 3L + it.last / 4 }.take(history.size / 10 + 1)
+        for (d in drop) history.remove(d.text)
+    }
 
     // ---- custom transliterations & shortcuts ------------------------------------------------------------
 
@@ -104,10 +144,10 @@ class UserDictionary(var learningEnabled: Boolean = true) {
 
     fun clearLearned() {
         words.entries.removeAll { !it.value.explicit }
-        bigrams.clear(); languageChoice.clear(); touch()
+        bigrams.clear(); languageChoice.clear(); history.clear(); touch()
     }
     fun clearAll() {
-        words.clear(); custom.clear(); shortcuts.clear(); languageChoice.clear(); neverCorrect.clear(); bigrams.clear(); touch()
+        words.clear(); custom.clear(); shortcuts.clear(); languageChoice.clear(); neverCorrect.clear(); bigrams.clear(); history.clear(); touch()
     }
 
     // ---- import / export (plain TSV; the user can read and edit it) ------------------------------------------
@@ -121,6 +161,7 @@ class UserDictionary(var learningEnabled: Boolean = true) {
         if (includeLearned) {
             for ((k, v) in languageChoice) sb.append("L\t${esc(k)}\t$v\n")
             for ((a, m) in bigrams) for ((b, c) in m) sb.append("B\t${esc(a)}\t${esc(b)}\t$c\n")
+            for (h in history.values) sb.append("H\t${esc(h.text)}\t${esc(h.roman)}\t${h.count}\t${h.last}\n")
         }
         return sb.toString()
     }
@@ -138,6 +179,10 @@ class UserDictionary(var learningEnabled: Boolean = true) {
                     "S" -> { shortcuts[p[1]] = p[2]; ok++ }
                     "P" -> { neverCorrect += UnicodeText.normalize(p[1]); ok++ }
                     "L" -> { languageChoice[p[1]] = p[2].toInt().coerceIn(-4, 4); ok++ }
+                    "H" -> {
+                        val t = UnicodeText.normalize(p[1])
+                        history[t] = HistoryEntry(t, p[2], RomanFold.fine(p[2]), p[3].toInt(), p[4].toLong()); clock = maxOf(clock, p[4].toLong()); ok++
+                    }
                     "B" -> { bigrams.getOrPut(UnicodeText.normalize(p[1])) { HashMap() }[UnicodeText.normalize(p[2])] = p[3].toInt(); ok++ }
                 }
             } catch (_: Exception) { /* skip malformed line */ }
@@ -145,6 +190,8 @@ class UserDictionary(var learningEnabled: Boolean = true) {
         touch()
         return ok
     }
+
+    private companion object { const val MAX_HISTORY = 4000; const val MAX_WORD = 40 }
 
     private fun esc(s: String) = s.replace('\t', ' ').replace('\n', ' ')
 }
