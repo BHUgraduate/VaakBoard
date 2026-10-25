@@ -7,7 +7,7 @@ fighting the keyboard. Nothing you type ever leaves your device.
 > **Status: v0.1 — a tested engine and a complete-but-never-run Android shell.**
 > The typing engine (`core/`) is finished, has 157 automated tests, and was exercised keystroke-by-keystroke on realistic text.
 > The Android app (`android/`) is written and type-checks against the Android 15 API, but **has not been built into an APK or run on a
-> device or emulator** — the environment it was written in cannot reach Google's Android SDK. There is no iOS app yet. Read
+> device or emulator** — the environment it was written in cannot reach Google's Android SDK. There is no iOS app in this branch (see below). Read
 > [What is and isn't verified](#what-is-and-isnt-verified) before trusting any claim in this file.
 
 ## What it does
@@ -31,7 +31,7 @@ fighting the keyboard. Nothing you type ever leaves your device.
 ## Repository layout
 
 ```
-core/       Pure Kotlin/JVM. All typing intelligence. No Android imports. 157 tests. This is the product.
+core/       Kotlin Multiplatform (JVM + Apple targets). All typing intelligence. No Android imports. 175 tests. This is the product.
 android/    Thin Android IME shell: InputMethodService, canvas keyboard view, panels, settings/onboarding.
 docs/       Architecture, transliteration & Unicode decisions, privacy, dictionaries, testing, roadmap.
 tools/      gen_hindi_verbs.py — generates the Hindi verb-inflection lexicon.
@@ -86,7 +86,7 @@ the voice hand-off. [docs/TESTING.md](docs/TESTING.md) contains the compatibilit
 * **Clipboard**: Android only lets the active keyboard read the clipboard; history is opt-in, in-memory, expiring, and skips sensitive clips.
 * **InScript** table was written from memory of the government-standard layout; compare it against the official chart before relying on it.
 * **Hardware keyboards**: basic printing keys, Space, Enter, Backspace; no shortcuts yet.
-* **iOS**: not built. Apple's keyboard extensions have extra restrictions (no microphone, Full Access needed for clipboard).
+* **iOS / iPad**: paused until a Mac is available. The engine is already Kotlin Multiplatform (it compiles natively for iOS and macOS and its tests passed natively in CI), and a Swift keyboard extension that archived successfully was written, then removed from this branch; it is preserved in git history (commits `61bfe23` … `bc3533b`) and can be restored with `git revert` of the commit that removed `ios/`. Apple limits to plan for: no microphone in keyboards, Full Access needed for clipboard and haptics, no composing region, and an unsigned `.ipa` must be re-signed with your own Apple ID.
 * **Word lists are small seeds** (≈2,100 Hindi of which ≈1,650 are generated verb inflections, ≈420 Sanskrit, ≈130 names, 15,000 English). Out-of-dictionary words still
   transliterate by rule; prediction quality is bounded by the corpus. See [docs/DICTIONARIES.md](docs/DICTIONARIES.md).
 * **Sanskrit grammar**: case/verb tendencies are a heuristic over endings; there is no sandhi engine. ashtadhyayi.com was suggested as a

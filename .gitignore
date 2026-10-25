@@ -4,6 +4,4 @@ build/
 .idea/
 local.properties
 .kotlin/
-ios/VaakBoard.xcodeproj/
-ios/build/
 *.xcuserstate
