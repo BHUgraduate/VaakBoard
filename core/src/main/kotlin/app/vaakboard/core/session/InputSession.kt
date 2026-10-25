@@ -48,12 +48,23 @@ class InputSession(
     private val english = StringBuilder()
     private var last: CommitRecord? = null
 
+    /** Everything typed since the last whitespace, exactly as typed — lets an e-mail or URL be restored to Latin. */
+    private val tokenRaw = StringBuilder()
+    private var latinRun = false
+
     private data class CommitRecord(
         val roman: String, val committed: String, val trailing: String,
         val correctionFrom: String?, val wasLatin: Boolean, val alternatives: List<Candidate>,
+        /** The Latin reading was nearly as likely as the Devanagari one that was committed. */
+        val latinNearTie: Boolean = false,
     ) { val length get() = committed.length + trailing.length }
 
     init { applyPolicy() }
+
+    private companion object {
+        val SCHEMES = setOf("http", "https", "ftp", "file", "mailto")
+        const val NEAR_TIE = 0.45
+    }
 
     private fun applyPolicy() { user.learningEnabled = policy.learn }
 
@@ -70,7 +81,7 @@ class InputSession(
 
     /** Insert arbitrary text (symbol, emoji, IAST letter, pasted text). Pending composition is committed first. */
     fun insert(text: String) = safely("insert") {
-        flushAll(); editor.commit(UnicodeText.normalize(text)); last = null
+        flushAll(); editor.commit(UnicodeText.normalize(text)); last = null; tokenRaw.clear()
     }
 
     fun onSpace() = safely("onSpace") {
@@ -78,12 +89,14 @@ class InputSession(
             direct -> editor.commit(" ")
             roman.isNotEmpty() -> commitRoman(" ")
             english.isNotEmpty() -> commitEnglish(" ")
+            settings.mode == InputMode.DEVANAGARI && correctDevanagariWordBefore() -> {}
             else -> spaceAfterWord()
         }
+        endToken()
     }
 
     fun onEnter() = safely("onEnter") {
-        flushAll(); last = null; editor.performEnter()
+        flushAll(); last = null; endToken(); editor.performEnter()
     }
 
     fun onBackspace() = safely("onBackspace") {
@@ -91,6 +104,7 @@ class InputSession(
             editor.selectedText()?.isNotEmpty() == true -> { flushAll(); editor.deleteSelection(); last = null }
             roman.isNotEmpty() -> {
                 roman.deleteCharAt(roman.length - 1); forcedDefault = null
+                if (tokenRaw.isNotEmpty()) tokenRaw.deleteCharAt(tokenRaw.length - 1)
                 if (roman.isEmpty()) clearComposing() else refresh()
             }
             english.isNotEmpty() -> {
@@ -99,14 +113,14 @@ class InputSession(
             }
             else -> if (!revertLastCommit()) {
                 val n = UnicodeText.backspaceLength(editor.textBefore(16)).coerceAtLeast(1)
-                editor.deleteBefore(n); last = null
+                editor.deleteBefore(n); last = null; tokenRaw.clear()
             }
         }
     }
 
     /** Delete back to the start of the previous word (swipe-left-on-delete gesture). */
     fun onDeleteWord() = safely("onDeleteWord") {
-        flushAll(); last = null
+        flushAll(); last = null; endToken()
         val before = editor.textBefore(64)
         var i = before.length
         while (i > 0 && before[i - 1].isWhitespace()) i--
@@ -118,10 +132,10 @@ class InputSession(
     /** The user moved the cursor or tapped elsewhere: composition must end where it is. */
     fun onExternalCursorMove() = safely("cursorMove") {
         if (composingShown.isNotEmpty()) editor.finishComposing()
-        resetBuffers(); last = null
+        resetBuffers(); last = null; endToken()
     }
 
-    fun setMode(mode: InputMode) = safely("setMode") { flushAll(); settings.mode = mode; last = null }
+    fun setMode(mode: InputMode) = safely("setMode") { flushAll(); settings.mode = mode; last = null; endToken() }
 
     fun moveCursor(delta: Int) = safely("moveCursor") { flushAll(); last = null; editor.moveCursor(delta) }
 
@@ -164,6 +178,13 @@ class InputSession(
     // ===== transliteration typing ==================================================================================
 
     private fun typeTransliterated(c: Char) {
+        if (latinRun) {                                         // inside an e-mail address or URL: everything stays Latin
+            if (c.isWhitespace()) { latinRun = false; tokenRaw.clear(); if (c == ' ') onSpace() else editor.commit(c.toString()) }
+            else { editor.commit(c.toString()); tokenRaw.append(c) }
+            return
+        }
+        if (startsLatinRun(c)) return
+        tokenRaw.append(c)
         val inWord = TransliterationEngine.isRomanWordChar(c) && !(roman.isEmpty() && c in "'’ʼ~^")
         when {
             inWord -> { roman.append(c); forcedDefault = null; refresh() }
@@ -175,6 +196,41 @@ class InputSession(
                 last = null
             }
         }
+    }
+
+    /**
+     * "@", "https:" and "www." cannot be Hindi. When one arrives, the word(s) already converted in this token are
+     * put back exactly as typed and the rest of the token stays Latin.
+     */
+    private fun startsLatinRun(c: Char): Boolean {
+        val raw = tokenRaw.toString()
+        val trigger = (c == '@' && raw.isNotEmpty()) ||
+            (c == ':' && raw.lowercase() in SCHEMES) ||
+            (c == '.' && raw.equals("www", ignoreCase = true))
+        if (!trigger || raw.any { it !in ' '..'~' }) return false
+        if (roman.isNotEmpty() || composingShown.isNotEmpty()) { editor.setComposing(""); resetBuffers() }
+        val before = editor.textBefore(256)
+        val produced = before.takeLastWhile { !it.isWhitespace() }
+        if (produced.any { !(it in ' '..'~' || Dev.isDevanagari(it)) }) return false
+        if (produced.isNotEmpty()) editor.deleteBefore(produced.length)
+        editor.commit(raw + c)
+        tokenRaw.append(c); latinRun = true; last = null
+        return true
+    }
+
+    private fun endToken() { tokenRaw.clear(); latinRun = false }
+
+    /** DEVANAGARI (InScript) mode types Devanagari directly, so a typo is a Devanagari typo: correct it on Space. */
+    private fun correctDevanagariWordBefore(): Boolean {
+        if (!policy.autocorrect) return false
+        val word = editor.textBefore(48).takeLastWhile { Dev.isWordChar(it) }
+        if (word.length < 4) return false
+        corrector.level = settings.autocorrect
+        val fix = corrector.correctDevanagari(word, sanskritMode = false) ?: return false
+        editor.deleteBefore(word.length)
+        editor.commit(fix.replacement + " ")
+        last = CommitRecord(word, fix.replacement, " ", correctionFrom = word, wasLatin = false, alternatives = emptyList())
+        return true
     }
 
     private fun insertPunctuation(c: Char) {
@@ -240,19 +296,34 @@ class InputSession(
         val r = roman.toString()
         val chosen = defaultCandidate() ?: Candidate(r, Source.LATIN, 0.0, true)
         var text = chosen.text
-        var correctedFrom: String? = null
         user.shortcutFor(r)?.let { text = it }
-        if (policy.autocorrect && !chosen.isLatin && settings.mode != InputMode.IAST && user.shortcutFor(r) == null) {
-            corrector.level = settings.autocorrect
-            corrector.correctDevanagari(text, settings.mode == InputMode.SANSKRIT)?.let { correctedFrom = text; text = it.replacement }
-        }
+        // Typo tolerance for Roman input lives in the transliteration engine (fuzzy lexicon lookup), so the Devanagari
+        // that comes out of it is never "autocorrected" again: a valid form like "दोस्तो" must not become "दोस्त".
         val alts = candidates
+        val nearTie = !chosen.isLatin && alts.any { it.isLatin && it.score > -1.0 && it.score >= chosen.score - NEAR_TIE }
         val prevWord = previousWord(beforeComposing())
-        editor.commit(text + trailing)
+        val flipPrev = chosen.isLatin && user.shortcutFor(r) == null && isUnambiguouslyEnglish(alts) && canFlipPrevious()
+        if (flipPrev) {
+            val prev = last!!
+            editor.setComposing("")                                   // drop the word being typed
+            editor.deleteBefore(prev.length)                          // …and the previous word, converted too eagerly
+            editor.commit(prev.roman + prev.trailing + text + trailing)
+        } else editor.commit(text + trailing)
         if (!chosen.isLatin) learnSequence(text, prevWord)
-        last = CommitRecord(r, text, trailing, correctedFrom, chosen.isLatin, alts)
+        last = CommitRecord(r, text, trailing, null, chosen.isLatin, alts, latinNearTie = nearTie)
         resetBuffers()
     }
+
+    /** "sanskrit [is] one of…": the English word that follows shows the ambiguous word before it was English. */
+    private fun canFlipPrevious(): Boolean {
+        val prev = last ?: return false
+        if (!prev.latinNearTie || prev.wasLatin || prev.correctionFrom != null || settings.mode == InputMode.IAST) return false
+        val b = beforeComposing()
+        return b.endsWith(prev.committed + prev.trailing)
+    }
+
+    private fun isUnambiguouslyEnglish(alts: List<Candidate>) =
+        alts.isNotEmpty() && alts.none { it.source == Source.LEXICON || it.source == Source.USER_DICTIONARY }
 
     private fun previousWord(textBefore: String): String? = ContextExtractor.fromTextBefore(textBefore + " ").previousWords.lastOrNull()
 

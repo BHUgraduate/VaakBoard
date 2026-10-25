@@ -30,13 +30,21 @@ private sealed interface Unit {
  * Accepts, in the same word and without any mode switch: IAST (ā ṭ ś ṃ ḥ …), ITRANS-style capitals
  * (T D N Sh M H), and everyday spellings (aa/ee/oo, sh, chh, kh, ksh, jn, gy). The output is always
  * canonical Unicode (see [UnicodeText.normalize]).
+ *
+ * With [hindiHeuristics] (HINDI style only) three Hinglish conventions that no letter-by-letter scheme can express
+ * are applied, because they cover the great majority of unknown words people type:
+ *  - a final single "a" is long: mera → मेरा, accha → अच्छा, kya → क्या;
+ *  - Hindi verb endings drop the inner schwa: karna → करना, lagta → लगता, usne → उसने;
+ *  - nasal endings: hain → हैं, mein → में, hoon → हूँ, doston → दोस्तों.
+ * The literal reading remains available as a lower-ranked alternative.
  */
-class RomanToDevanagari(private val style: TranslitStyle) {
+class RomanToDevanagari(private val style: TranslitStyle, private val hindiHeuristics: Boolean = true) {
 
     fun convertWord(raw: String): String {
         val word = prepare(UnicodeText.normalize(raw))
         val iast = hasIastLetters(word)
-        val units = tokenize(word, iast)
+        var units = tokenize(word, iast)
+        if (style == TranslitStyle.HINDI && hindiHeuristics && !iast) units = applyHindiHeuristics(units)
         return build(applyNasalRules(applyVocalicR(units, iast), iast), iast)
     }
 
@@ -91,6 +99,7 @@ class RomanToDevanagari(private val style: TranslitStyle) {
 
     private fun specialUnits(key: String, iast: Boolean): List<Unit>? = when {
         key == "ch" && iast -> listOf(cons("छ", "chh"))                    // IAST: ch is aspirated c
+        key == "ei" && style == TranslitStyle.HINDI -> listOf(Unit.Vow(VowelId.E))              // mein, dein, lein
         key == "cch" -> listOf(cons("च", "c"), cons("छ", "chh"))               // gacchati, accha: always च्छ
         key == "ksh" -> listOf(cons("क", "k"), cons("ष", "ṣ"))
         key == "x" -> listOf(cons("क", "k"), cons("ष", "ṣ"))
@@ -114,6 +123,49 @@ class RomanToDevanagari(private val style: TranslitStyle) {
             } else out += u
         }
         return out
+    }
+
+    // ---- Hinglish heuristics ---------------------------------------------------------------------------------------
+
+    private fun applyHindiHeuristics(input: List<Unit>): List<Unit> {
+        var u = input
+        if (u.size < 2) return u
+        val last = u.last()
+        val beforeLast = u[u.size - 2]
+        // 1. nasal endings: -ain/-ein → ैं/ें, -oon → ूँ, -on after a consonant → ों
+        if (last is Unit.Cons && last.roman == "n" && beforeLast is Unit.Vow) {
+            val prior = u.getOrNull(u.size - 3)
+            val mark = when {
+                beforeLast.id == VowelId.AI || beforeLast.id == VowelId.E -> Unit.Mark(Dev.ANUSVARA)
+                beforeLast.id == VowelId.UU -> Unit.Mark(Dev.CANDRABINDU)
+                beforeLast.id == VowelId.O && prior is Unit.Cons && u.size >= 4 -> Unit.Mark(Dev.ANUSVARA)
+                else -> null
+            }
+            if (mark != null) return u.dropLast(1) + mark
+        }
+        // 2. verb endings -na/-ne/-ta/-te after a consonant cluster:  V C1 C2 V  →  V C1 a C2 V
+        if (u.size >= 4 && last is Unit.Vow && (last.id == VowelId.A || last.id == VowelId.E)) {
+            val c2 = u[u.size - 2]; val c1 = u[u.size - 3]; val v0 = u[u.size - 4]
+            if (c2 is Unit.Cons && c1 is Unit.Cons && v0 is Unit.Vow && c2.roman in VERB_C2 && c1.roman in VERB_C1 && !(c1.roman == "s" && c2.roman == "t")) {
+                u = u.subList(0, u.size - 2) + Unit.Vow(VowelId.A) + c2 + last
+            }
+        }
+        // 3. a final single "a" after ONE consonant is long (mera, kya, tha, apna). After a conjunct it is the short
+        //    final a of a Sanskrit-origin noun that Hindi drops (ratna → रत्न, mantra → मन्त्र, prashna → प्रश्न).
+        val l2 = u.last()
+        if (l2 is Unit.Vow && l2.id == VowelId.A && u.size >= 2 && u[u.size - 2] is Unit.Cons &&
+            (u.size == 2 || u[u.size - 3] is Unit.Vow || isGeminateTail(u))) {
+            u = u.dropLast(1) + Unit.Vow(VowelId.AA)
+        }
+        return u
+    }
+
+    /** accha, bachcha, kitta: a doubled consonant is one sound, so the final "a" still counts as after a single consonant. */
+    private fun isGeminateTail(u: List<Unit>): Boolean {
+        val c2 = u.getOrNull(u.size - 2) as? Unit.Cons ?: return false
+        val c1 = u.getOrNull(u.size - 3) as? Unit.Cons ?: return false
+        val before = u.getOrNull(u.size - 4)
+        return before is Unit.Vow && (c1.deva == c2.deva || (c1.roman == "c" && c2.roman == "chh") || (c1.roman == c2.roman.removeSuffix("h")))
     }
 
     // ---- nasal / anusvara rules -----------------------------------------------------------------------
@@ -185,6 +237,9 @@ class RomanToDevanagari(private val style: TranslitStyle) {
             "k", "kh", "g", "gh", "c", "chh", "j", "jh", "ṭ", "ṭh", "ḍ", "ḍh",
             "t", "th", "d", "dh", "p", "ph", "b", "bh", "s", "ś", "ṣ",
         )
+        // first consonant of a verb-ending cluster that is *not* a conjunct (karna, lagta, dekhna, usne, bolte, sakta)
+        private val VERB_C1 = setOf("r", "l", "g", "gh", "h", "kh", "m", "b", "bh", "n", "c", "chh", "jh", "dh", "k", "p", "s", "ṭ", "ḍ")
+        private val VERB_C2 = setOf("n", "t", "k")
         private val M_BEFORE_HINDI = setOf("p", "ph", "b", "bh", "s")
         private val BEFORE_SANSKRIT = setOf("s", "ś", "ṣ", "h")
 

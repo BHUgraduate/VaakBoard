@@ -49,7 +49,7 @@ class Lexicon(val name: String, entries: List<LexEntry>) {
     fun weight(e: LexEntry): Double = if (maxFreq <= 1) 0.5 else ln(1.0 + e.freq) / ln(1.0 + maxFreq)
 
     /** Entries whose folded Roman form is within a small edit distance of [typedFine]. */
-    fun lookupRoman(typedFine: String, maxDistance: Double, limit: Int = 12, stripFinalSchwa: Boolean = false): List<LexMatch> {
+    fun lookupRoman(typedFine: String, maxDistance: Double, limit: Int = 12, stripFinalSchwa: Boolean = false, schwaCost: Double = 0.35): List<LexMatch> {
         if (typedFine.isEmpty()) return emptyList()
         val coarse = RomanFold.coarse(typedFine)
         val seen = HashSet<LexEntry>()
@@ -60,7 +60,9 @@ class Lexicon(val name: String, entries: List<LexEntry>) {
             for (e in bucket) {
                 if (!seen.add(e)) continue
                 val ef = if (stripFinalSchwa) e.fine.removeSuffix("a") else e.fine
-                val d = RomanFold.distance(tf, ef)
+                var d = RomanFold.distance(tf, ef, schwaCost)
+                // a typed final "a" is evidence of an -ā ending: kehna is कहना, not कहाँ
+                if (stripFinalSchwa && typedFine.endsWith("a") && !e.fine.endsWith("a")) d += 0.25
                 if (d <= maxDistance) out += LexMatch(e, d)
             }
         }
@@ -106,6 +108,13 @@ class Lexicon(val name: String, entries: List<LexEntry>) {
                 list += entry(parts[0].trim(), freq, tags)
             }
             return Lexicon(name, list)
+        }
+
+        /** Merge lists; when a word appears twice the higher frequency wins. */
+        fun merge(name: String, vararg parts: Lexicon): Lexicon {
+            val best = LinkedHashMap<String, LexEntry>()
+            for (l in parts) for (e in l.entries()) { val p = best[e.word]; if (p == null || p.freq < e.freq) best[e.word] = e }
+            return Lexicon(name, best.values.toList())
         }
 
         fun fromResource(name: String, path: String, loader: ClassLoader = Lexicon::class.java.classLoader): Lexicon {

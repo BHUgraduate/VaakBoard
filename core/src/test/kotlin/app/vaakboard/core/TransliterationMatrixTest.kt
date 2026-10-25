@@ -70,7 +70,7 @@ class TransliterationMatrixTest {
         Triple(TranslitStyle.HINDI, "kambal", "कंबल"), Triple(TranslitStyle.HINDI, "chaand", "चांद"),
         Triple(TranslitStyle.HINDI, "ek", "एक"), Triple(TranslitStyle.HINDI, "aur", "और"),
         Triple(TranslitStyle.HINDI, "zindagii", "ज़िंदगी"), 
-        Triple(TranslitStyle.HINDI, "hai", "है"), Triple(TranslitStyle.HINDI, "kyaa", "क्या"), Triple(TranslitStyle.HINDI, "accha", "अच्छ"),
+        Triple(TranslitStyle.HINDI, "hai", "है"), Triple(TranslitStyle.HINDI, "kyaa", "क्या"), Triple(TranslitStyle.HINDI, "accha", "अच्छा"),
         Triple(TranslitStyle.HINDI, "bahut", "बहुत"), Triple(TranslitStyle.HINDI, "aap", "आप"), Triple(TranslitStyle.HINDI, "mai", "मै"),
         Triple(TranslitStyle.HINDI, "tum", "तुम"), Triple(TranslitStyle.HINDI, "Namaste", "नमस्ते"), Triple(TranslitStyle.HINDI, "NAMASTE", "नमस्ते"),
         Triple(TranslitStyle.SANSKRIT, "dharma", "धर्म"), Triple(TranslitStyle.SANSKRIT, "karma", "कर्म"),

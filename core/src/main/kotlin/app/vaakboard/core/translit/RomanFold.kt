@@ -18,7 +18,7 @@ object RomanFold {
         "ṅ" to "n", "ñ" to "n", "ṇ" to "n", "ṭ" to "t", "ḍ" to "d", "ś" to "sh", "ṣ" to "sh",
         "ṃ" to "n", "ṁ" to "n", "ḥ" to "h", "ḻ" to "l", "ġ" to "g",
         "ksh" to "ksh", "shh" to "sh", "sh" to "sh", "chh" to "c", "ch" to "c",
-        "jny" to "jn", "gy" to "jn", "dny" to "jn",
+        "jny" to "jn", "gy" to "jn", "dny" to "jn", "ei" to "e",
         "aa" to "a", "ee" to "i", "ii" to "i", "oo" to "u", "uu" to "u",
         "w" to "v", "z" to "j", "f" to "ph", "q" to "k", "x" to "ks",
     )
@@ -56,24 +56,25 @@ object RomanFold {
      * Weighted Damerau-Levenshtein over folded strings. Schwa ('a') and 'h' are cheap to insert or drop
      * because Hindi writers routinely omit or double them.
      */
-    fun distance(a: String, b: String): Double {
+    fun distance(a: String, b: String, schwaCost: Double = 0.35): Double {
         if (a == b) return 0.0
         val n = a.length; val m = b.length
         val d = Array(n + 1) { DoubleArray(m + 1) }
-        for (i in 1..n) d[i][0] = d[i - 1][0] + indel(a[i - 1])
-        for (j in 1..m) d[0][j] = d[0][j - 1] + indel(b[j - 1])
+        for (i in 1..n) d[i][0] = d[i - 1][0] + indel(a[i - 1], schwaCost)
+        for (j in 1..m) d[0][j] = d[0][j - 1] + indel(b[j - 1], schwaCost)
         for (i in 1..n) for (j in 1..m) {
             val sub = if (a[i - 1] == b[j - 1]) 0.0 else substitution(a[i - 1], b[j - 1])
-            var best = minOf(d[i - 1][j] + indel(a[i - 1]), d[i][j - 1] + indel(b[j - 1]), d[i - 1][j - 1] + sub)
+            var best = minOf(d[i - 1][j] + indel(a[i - 1], schwaCost), d[i][j - 1] + indel(b[j - 1], schwaCost), d[i - 1][j - 1] + sub)
             if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) best = minOf(best, d[i - 2][j - 2] + 0.8)
             d[i][j] = best
         }
         return d[n][m]
     }
 
-    private fun indel(c: Char) = when (c) { 'a' -> 0.35; 'h' -> 0.5; else -> 1.0 }
+    private fun indel(c: Char, schwa: Double) = when (c) { 'a' -> schwa; 'h' -> 0.5; else -> 1.0 }
     private fun substitution(x: Char, y: Char): Double {
         val v = "aeiou"
+        if ((x == 'a' && y == 'e') || (x == 'e' && y == 'a')) return 0.3      // rehna/rahna, kehna/kahna, mehnat
         return if (x in v && y in v) 0.7 else 1.0
     }
 }

@@ -9,8 +9,8 @@ class AutocorrectTest {
     private val ac = AutoCorrector()
 
     @Test fun fixesAnObviousHindiTypo() {
-        val c = ac.correctDevanagari("मौसन", sanskritMode = false)
-        assertNotNull(c); assertEquals("मौसम", c.replacement)
+        val c = ac.correctDevanagari("धन्यवद", sanskritMode = false)
+        assertNotNull(c); assertEquals("धन्यवाद", c.replacement)
     }
 
     @Test fun neverTouchesKnownWords() {
@@ -25,22 +25,27 @@ class AutocorrectTest {
     }
 
     @Test fun sanskritModeIsStricterThanHindi() {
-        val hindi = ac.correctDevanagari("मौसन", false)
-        val sanskrit = ac.correctDevanagari("मौसन", true)
+        val hindi = ac.correctDevanagari("धन्यवद", false)
+        val sanskrit = ac.correctDevanagari("धन्यवद", true)
         assertNotNull(hindi)
         assertTrue(sanskrit == null || sanskrit.confidence <= hindi.confidence)
     }
 
     @Test fun offAndConservativeLevels() {
-        assertNull(AutoCorrector(level = CorrectionLevel.OFF).correctDevanagari("मौसन", false))
-        assertNull(AutoCorrector(level = CorrectionLevel.CONSERVATIVE).correctDevanagari("मौसन", false))
+        assertNull(AutoCorrector(level = CorrectionLevel.OFF).correctDevanagari("धन्यवद", false))
+        assertNull(AutoCorrector(level = CorrectionLevel.CONSERVATIVE).correctDevanagari("धन्यवद", false))
     }
 
     @Test fun userWordsAndProtectionWin() {
-        val u = UserDictionary(); u.addWord("मौसन")
-        assertNull(AutoCorrector(user = u).correctDevanagari("मौसन", false))
-        val u2 = UserDictionary(); u2.protectFromCorrection("मौसन")
-        assertNull(AutoCorrector(user = u2).correctDevanagari("मौसन", false))
+        val u = UserDictionary(); u.addWord("धन्यवद")
+        assertNull(AutoCorrector(user = u).correctDevanagari("धन्यवद", false))
+        val u2 = UserDictionary(); u2.protectFromCorrection("धन्यवद")
+        assertNull(AutoCorrector(user = u2).correctDevanagari("धन्यवद", false))
+    }
+
+    @Test fun twoEquallyGoodFixesAreNotGuessed() {
+        // मौसन is one edit from both मौसम (weather) and मौसी (aunt): the honest answer is "don't touch it"
+        assertNull(ac.correctDevanagari("मौसन", false))
     }
 
     @Test fun ambiguousFixesAreNotApplied() {

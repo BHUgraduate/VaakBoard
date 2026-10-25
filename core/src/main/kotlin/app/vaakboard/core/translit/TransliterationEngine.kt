@@ -34,6 +34,7 @@ class TransliterationEngine(
     private val user: UserDictionary? = null,
 ) {
     private val hindiRules = RomanToDevanagari(TranslitStyle.HINDI)
+    private val hindiLiteral = RomanToDevanagari(TranslitStyle.HINDI, hindiHeuristics = false)
     private val sanskritRules = RomanToDevanagari(TranslitStyle.SANSKRIT)
 
     fun rule(roman: String, style: TranslitStyle): String =
@@ -48,12 +49,14 @@ class TransliterationEngine(
 
         val fine = RomanFold.fine(roman)
         val stripSchwa = ctx.style == TranslitStyle.HINDI
+        // Hindi writers drop inner schwas all the time (karna ~ karana), Sanskrit writers do not.
+        val schwaCost = if (ctx.style == TranslitStyle.HINDI) 0.15 else 0.35
 
         // 1. the person's own custom transliterations and vocabulary
         user?.customFor(roman)?.let { add(Candidate(it, Source.USER_DICTIONARY, 9.0)) }
         user?.let { u ->
             val lex = u.asLexicon()
-            for (m in lex.lookupRoman(fine, maxDistanceFor(fine), 4, stripSchwa))
+            for (m in lex.lookupRoman(fine, maxDistanceFor(fine), 4, stripSchwa, schwaCost))
                 add(scored(m, 0.4, Source.USER_DICTIONARY, lex.weight(m.entry)))
         }
 
@@ -63,17 +66,30 @@ class TransliterationEngine(
         val pools = listOf(
             Triple(if (sanskritFirst) lexicons.sanskrit else lexicons.hindi, 0.15, if (sanskritFirst) stripSchwa else true),
             Triple(if (sanskritFirst) lexicons.hindi else lexicons.sanskrit, 0.0, if (sanskritFirst) true else stripSchwa),
-            Triple(lexicons.names, 0.1, true),
+            Triple(lexicons.names, -0.05, true),   // proper nouns rank below common words at equal distance
         )
         for ((lex, bonus, strip) in pools)
-            for (m in lex.lookupRoman(fine, maxDistanceFor(fine), 6, strip)) add(scored(m, bonus, Source.LEXICON, lex.weight(m.entry)))
+            for (m in lex.lookupRoman(fine, maxDistanceFor(fine), 6, strip, schwaCost)) add(scored(m, bonus, Source.LEXICON, lex.weight(m.entry)))
 
         // 3. deterministic rules (always available)
         val ruleText = rule(roman, ctx.style)
-        add(Candidate(ruleText, Source.RULES, RULE_SCORE))
-        // Offer the other style's reading when it differs (e.g. Hindi schwa-deletion vs Sanskrit virama).
+        val agreeing = out[ruleText]
+        if (agreeing != null && agreeing.source == Source.LEXICON) {
+            // the dictionary and the spelling rules independently read the word the same way: strong evidence
+            out[ruleText] = agreeing.copy(score = agreeing.score + AGREEMENT_BONUS)
+        } else add(Candidate(ruleText, Source.RULES, RULE_SCORE))
+        // Alternatives: the literal reading (no Hinglish heuristics) and the other style's reading.
+        if (ctx.style == TranslitStyle.HINDI) {
+            val literal = hindiLiteral.convertWord(roman)
+            if (literal != ruleText) add(Candidate(literal, Source.RULES, RULE_SCORE - 0.15))
+            // Hinglish final "i" is as often ी as ि (dosti, masti) — offer the long one.
+            if (roman.endsWith("i", ignoreCase = true) && !roman.endsWith("ii", ignoreCase = true)) {
+                val long = hindiRules.convertWord(roman + "i")
+                if (long != ruleText) add(Candidate(long, Source.RULES, RULE_SCORE - 0.1))
+            }
+        }
         val alt = rule(roman, if (ctx.style == TranslitStyle.HINDI) TranslitStyle.SANSKRIT else TranslitStyle.HINDI)
-        if (alt != ruleText) add(Candidate(alt, Source.RULES, RULE_SCORE - 0.25))
+        if (alt != ruleText) add(Candidate(alt, Source.RULES, RULE_SCORE - 0.3))
 
         // 4. mixed-language: keep Latin where it is more likely English
         if (ctx.mixedLanguage) add(latinCandidate(roman, ctx, out.values.maxOfOrNull { it.score } ?: RULE_SCORE))
@@ -98,10 +114,12 @@ class TransliterationEngine(
         val eng = lexicons.english.get(lower)
         var s = Double.NEGATIVE_INFINITY
         if (eng != null) {
-            s = 0.2 + 0.4 * lexicons.english.weight(eng)
+            val w = lexicons.english.weight(eng)
+            s = 0.2 + 0.4 * w
+            // Context counts in proportion to how English the word really is: "to" follows English readily, "ja" does not.
             when {
-                ctx.englishRun -> s += 0.5
-                ctx.prevScript == PrevScript.LATIN -> s += 0.35
+                ctx.englishRun -> s += 0.55 * w
+                ctx.prevScript == PrevScript.LATIN -> s += 0.35 * w
                 ctx.prevScript == PrevScript.DEVANAGARI -> s -= 0.15
                 // No context yet: loan words such as "sanskrit"/"hindi" should lean to the native script.
                 ctx.prevScript == PrevScript.NONE -> s -= if (ctx.style == TranslitStyle.SANSKRIT) 0.3 else 0.1
@@ -117,8 +135,9 @@ class TransliterationEngine(
     }
 
     companion object {
-        const val RULE_SCORE = 0.0
+        const val RULE_SCORE = -0.08
         private const val PRUNE_GAP = 0.4
+        private const val AGREEMENT_BONUS = 0.12
 
         /** Letters, combining marks, and the few punctuation characters ITRANS/IAST put inside words. */
         fun isRomanWordChar(c: Char): Boolean =
