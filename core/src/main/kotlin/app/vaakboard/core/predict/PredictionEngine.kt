@@ -95,7 +95,10 @@ class PhraseSource(private val phrases: List<List<String>> = defaultPhrases()) :
             // how many of the already typed words match the phrase just before position i
             var k = 0
             while (k < ctx.previousWords.size && k < i && ph[i - 1 - k] == ctx.previousWords[ctx.previousWords.size - 1 - k]) k++
-            if (k > 0 && ph[i].startsWith(ctx.prefix)) out.merge(ph[i], minOf(1.0, 0.45 + 0.2 * k), ::maxOf)
+            // One matching word is only a trigger if it is distinctive (long); short common words need two.
+            val last = ctx.previousWords.last()
+            val enough = k >= 2 || ph.size <= 3 || last.length >= 8
+            if (k > 0 && enough && ph[i].startsWith(ctx.prefix)) out.merge(ph[i], minOf(1.0, 0.45 + 0.2 * k), ::maxOf)
         }
         return out.map { Hit(it.key, it.value, id) }.sortedByDescending { it.score }.take(limit)
     }

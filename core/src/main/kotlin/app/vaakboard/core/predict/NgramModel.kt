@@ -34,22 +34,32 @@ class NgramModel(corpus: String) {
         }
     }
 
-    /** Scores in 0..1: trigram evidence is exact (≤1), bigram is discounted 0.4, unigram 0.16. */
+    /**
+     * Interpolated trigram/bigram/unigram score in 0..1: 0.6·P(w|a,b) + 0.3·P(w|b) + 0.1·P(w). Interpolation (rather
+     * than "first model that has evidence wins") lets a word seen after the previous word *and* in the longer
+     * context outrank one seen only in the longer context.
+     */
     fun next(prev: List<String>, prefix: String = "", limit: Int = 10): List<Pair<String, Double>> {
         val p1 = prev.lastOrNull() ?: BOS
         val p2 = prev.getOrNull(prev.size - 2) ?: (if (prev.size == 1) BOS else null)
+        val triMap = p2?.let { tri["$it $p1"] }
+        val biMap = bi[p1]
+        val triSum = triMap?.values?.sum()?.toDouble() ?: 0.0
+        val biSum = biMap?.values?.sum()?.toDouble() ?: 0.0
+        val cands = HashSet<String>()
+        triMap?.keys?.let(cands::addAll); biMap?.keys?.let(cands::addAll)
+        if (prefix.isNotEmpty() || cands.isEmpty()) uni.keys.filterTo(cands) { it.startsWith(prefix) }
         val scores = HashMap<String, Double>()
-        fun feed(map: Map<String, Int>?, discount: Double) {
-            if (map == null) return
-            val sum = map.values.sum().toDouble()
-            for ((w, c) in map) if (w.startsWith(prefix)) scores.merge(w, discount * c / sum, ::maxOf)
+        for (w in cands) {
+            if (!w.startsWith(prefix) || w == prefix) continue
+            val p3 = if (triSum > 0) (triMap!![w] ?: 0) / triSum else 0.0
+            val p2s = if (biSum > 0) (biMap!![w] ?: 0) / biSum else 0.0
+            val pu = (uni[w] ?: 0).toDouble() / total
+            val weights = if (triSum > 0) Triple(0.6, 0.3, 0.1) else if (biSum > 0) Triple(0.0, 0.8, 0.2) else Triple(0.0, 0.0, 1.0)
+            val s = weights.first * p3 + weights.second * p2s + weights.third * minOf(1.0, pu * 20)
+            if (s > 0) scores[w] = s
         }
-        if (p2 != null) feed(tri["$p2 $p1"], 1.0)
-        feed(bi[p1], 0.4)
-        if (prefix.isNotEmpty() || prev.isEmpty()) {
-            for ((w, c) in uni) if (w.startsWith(prefix) && w != prefix) scores.merge(w, 0.16 * c / total * 20, ::maxOf)
-        }
-        return scores.entries.filter { it.key != prefix }.sortedByDescending { it.value }.take(limit).map { it.key to it.value.coerceAtMost(1.0) }
+        return scores.entries.sortedByDescending { it.value }.take(limit).map { it.key to it.value.coerceAtMost(1.0) }
     }
 
     fun count(word: String) = uni[UnicodeText.normalize(word)] ?: 0

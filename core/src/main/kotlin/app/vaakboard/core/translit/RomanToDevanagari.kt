@@ -91,6 +91,7 @@ class RomanToDevanagari(private val style: TranslitStyle) {
 
     private fun specialUnits(key: String, iast: Boolean): List<Unit>? = when {
         key == "ch" && iast -> listOf(cons("छ", "chh"))                    // IAST: ch is aspirated c
+        key == "cch" -> listOf(cons("च", "c"), cons("छ", "chh"))               // gacchati, accha: always च्छ
         key == "ksh" -> listOf(cons("क", "k"), cons("ष", "ṣ"))
         key == "x" -> listOf(cons("क", "k"), cons("ष", "ṣ"))
         else -> null

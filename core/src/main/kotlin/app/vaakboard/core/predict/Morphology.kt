@@ -33,7 +33,7 @@ object Morphology {
         return when {
             w.isEmpty() -> mapOf(GClass.OTHER to 1.0)
             w.endsWith("न्ति") || w.endsWith("ति") || w.endsWith("ते") || w.endsWith("मि") || w.endsWith("सि") ||
-                w.endsWith("ामः") || w.endsWith("न्तु") || w.endsWith("तु") -> mapOf(GClass.VERB to 0.8, GClass.NOM to 0.1, GClass.OTHER to 0.1)
+                w.endsWith("ामः") && w.length >= 6 || w.endsWith("न्तु") || w.endsWith("तु") -> mapOf(GClass.VERB to 0.8, GClass.NOM to 0.1, GClass.OTHER to 0.1)
             w.endsWith("स्य") || w.endsWith("स्याः") || w.endsWith("ानाम्") -> mapOf(GClass.GEN to 0.8, GClass.OTHER to 0.2)
             w.endsWith("ेन") || w.endsWith("ेण") || w.endsWith("या") && w.length > 3 -> mapOf(GClass.INS to 0.8, GClass.NOM to 0.1, GClass.OTHER to 0.1)
             w.endsWith("ाय") || w.endsWith("वे") -> mapOf(GClass.DAT to 0.8, GClass.OTHER to 0.2)

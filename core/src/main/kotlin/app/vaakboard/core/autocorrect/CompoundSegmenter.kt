@@ -32,15 +32,20 @@ class CompoundSegmenter(private val lexicons: Lexicons) {
             memo[start] = result
             return result
         }
-        val parts = go(0)
-        return parts?.takeIf { it.size >= 2 }
+        // The whole word being in the dictionary does not make it a compound: force a real split at the first joint.
+        for (end in word.length - 1 downTo 2) {
+            if (!isBoundary(word, end) || !known(word.substring(0, end), last = false)) continue
+            go(end)?.let { return listOf(word.substring(0, end)) + it }
+        }
+        return null
     }
 
     private fun isBoundary(w: String, i: Int): Boolean {
         if (i >= w.length) return true
         val next = w[i]
         val prev = w[i - 1]
-        return (Dev.isConsonant(next) || Dev.isIndependentVowel(next)) && prev != Dev.VIRAMA
+        // A joint may sit inside a conjunct: श्रीमद्|भगवद्… fuses the final द् with the next initial. A lone C+् is not a word.
+        return Dev.isConsonant(next) || Dev.isIndependentVowel(next)
     }
 
     private fun known(part: String, last: Boolean): Boolean {
