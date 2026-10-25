@@ -28,6 +28,8 @@ data class KeyboardSettings(
     val autoCapitalize: Boolean = true,
     val spaceCursorSwipe: Boolean = true,
     val longPressMs: Int = 360,
+    /** For host apps with broken composing regions: rewrite text with delete+commit instead (see CompatEditor). */
+    val compatibilityMode: Boolean = false,
     // Languages
     val defaultMode: InputMode = InputMode.HINDI,
     val enabledModes: Set<InputMode> = InputMode.entries.toSet(),
@@ -56,6 +58,7 @@ data class KeyboardSettings(
         "mixedLanguage" to mixedLanguage.toString(), "smartDanda" to smartDanda.toString(),
         "devanagariDigits" to devanagariDigits.toString(), "autoCapitalize" to autoCapitalize.toString(),
         "spaceCursorSwipe" to spaceCursorSwipe.toString(), "longPressMs" to longPressMs.toString(),
+        "compatibilityMode" to compatibilityMode.toString(),
         "defaultMode" to defaultMode.name, "enabledModes" to enabledModes.joinToString(",") { it.name },
         "scholarMode" to scholarMode.toString(), "haptics" to haptics.name, "keySound" to keySound.toString(),
         "soundVolume" to soundVolume.toString(), "learnFromTyping" to learnFromTyping.toString(),
@@ -85,6 +88,7 @@ data class KeyboardSettings(
                 autoCapitalize = get("autoCapitalize", d.autoCapitalize) { it.toBooleanStrict() },
                 spaceCursorSwipe = get("spaceCursorSwipe", d.spaceCursorSwipe) { it.toBooleanStrict() },
                 longPressMs = get("longPressMs", d.longPressMs) { it.toInt().coerceIn(200, 800) },
+                compatibilityMode = get("compatibilityMode", d.compatibilityMode) { it.toBooleanStrict() },
                 defaultMode = if (def in modes) def else modes.first(),
                 enabledModes = modes,
                 scholarMode = get("scholarMode", d.scholarMode) { it.toBooleanStrict() },
@@ -125,6 +129,7 @@ object SettingsSchema {
         SettingItem("Typing", "autoCapitalize", "Auto-capitalise", "Capital letter at the start of English sentences", SettingKind.TOGGLE),
         SettingItem("Typing", "spaceCursorSwipe", "Space-bar cursor", "Slide on the space bar to move the cursor", SettingKind.TOGGLE),
         SettingItem("Typing", "longPressMs", "Long-press delay", "How long to hold a key for alternates (ms)", SettingKind.SLIDER, min = 200f, max = 800f),
+        SettingItem("Typing", "compatibilityMode", "Compatibility mode", "Turn on if Hindi typing flickers or jumps in a particular app", SettingKind.TOGGLE),
         SettingItem("Languages", "defaultMode", "Start in", "The mode the keyboard opens in", SettingKind.CHOICE, InputMode.entries.map { it.name }),
         SettingItem("Languages", "enabledModes", "Modes in the switcher", "Hindi, Sanskrit, English, IAST, Devanagari (InScript)", SettingKind.CHOICE, InputMode.entries.map { it.name }),
         SettingItem("Languages", "scholarMode", "Scholar mode", "IAST letters, Vedic marks and scholarly symbols one tap away", SettingKind.TOGGLE),

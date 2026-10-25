@@ -1,6 +1,17 @@
 package app.vaakboard.core.layout
 
+import app.vaakboard.core.privacy.EnterAction
+import app.vaakboard.core.privacy.FieldKind
 import app.vaakboard.core.session.InputMode
+
+/** What the focused field needs from the keyboard beyond letters: an "@" or "/" key, and the right Enter label. */
+data class FieldLayoutContext(val field: FieldKind = FieldKind.TEXT, val enter: EnterAction = EnterAction.RETURN) {
+    val enterLabel: String get() = when (enter) {
+        EnterAction.RETURN -> "↵"; EnterAction.GO -> "Go"; EnterAction.SEARCH -> "Search"
+        EnterAction.SEND -> "Send"; EnterAction.NEXT -> "Next"; EnterAction.DONE -> "Done"
+    }
+    val enterA11y: String get() = when (enter) { EnterAction.RETURN -> "Return"; else -> enterLabel }
+}
 
 /** Builds the key layers. Pure data: the same definitions drive rendering, hit-testing, accessibility and tests. */
 object Layouts {
@@ -17,7 +28,7 @@ object Layouts {
 
     private val topRowDigits = "1234567890"
 
-    fun alpha(mode: InputMode, shift: Boolean, numberRow: Boolean): LayerDef {
+    fun alpha(mode: InputMode, shift: Boolean, numberRow: Boolean, fc: FieldLayoutContext = FieldLayoutContext()): LayerDef {
         val r1 = "qwertyuiop".mapIndexed { i, c -> letter(c.toString(), mode, shift, if (!numberRow) topRowDigits[i].toString() else null) }
         val r2 = "asdfghjkl".map { letter(it.toString(), mode, shift) }
         val r3 = "zxcvbnm".map { letter(it.toString(), mode, shift) }
@@ -28,13 +39,15 @@ object Layouts {
         rows += RowDef(
             listOf(fn("shift", if (shift) "⇧" else "⇧", KeyAction.Shift, 1.5f, "Shift")) + r3 + fn("bksp", "⌫", KeyAction.Backspace, 1.5f, "Delete"),
         )
-        rows += bottomRow(mode, Layer.NUMBERS, "123", "Numbers and symbols")
+        rows += bottomRow(mode, Layer.NUMBERS, "123", "Numbers and symbols", fc)
         return LayerDef(Layer.ALPHA, rows)
     }
 
-    private fun bottomRow(mode: InputMode, goLayer: Layer, goLabel: String, goA11y: String): RowDef {
+    private fun bottomRow(mode: InputMode, goLayer: Layer, goLabel: String, goA11y: String, fc: FieldLayoutContext = FieldLayoutContext()): RowDef {
         val indic = mode == InputMode.HINDI || mode == InputMode.SANSKRIT || mode == InputMode.DEVANAGARI
-        val punct = if (indic) KeyDef("danda", "।", KeyAction.Text("।"), 1f, KeyStyle.LETTER, listOf("॥", ".", ",", "?", "!", "ऽ"), a11yLabel = "Danda")
+        val punct = if (fc.field == FieldKind.EMAIL) KeyDef("at", "@", KeyAction.Text("@"), 1f, KeyStyle.LETTER, listOf(".", "_", "-", ".com", "+"), a11yLabel = "At sign")
+        else if (fc.field == FieldKind.URL) KeyDef("slash", "/", KeyAction.Text("/"), 1f, KeyStyle.LETTER, listOf(".com", ".in", ".org", ":", "-", "_", "?", "&", "="), a11yLabel = "Slash")
+        else if (indic) KeyDef("danda", "।", KeyAction.Text("।"), 1f, KeyStyle.LETTER, listOf("॥", ".", ",", "?", "!", "ऽ"), a11yLabel = "Danda")
         else KeyDef("period", ".", KeyAction.Text("."), 1f, KeyStyle.LETTER, listOf(",", "?", "!", "'", "\"", ":", ";", "-"))
         return RowDef(listOf(
             fn("layer", goLabel, KeyAction.GoLayer(goLayer), 1.4f, goA11y),
@@ -42,30 +55,30 @@ object Layouts {
             fn("emoji", "☺", KeyAction.GoPanel(Panel.EMOJI), 1f, "Emoji and symbols"),
             KeyDef("space", mode.nativeLabel, KeyAction.Space, 4f, KeyStyle.SPACE, a11yLabel = "Space"),
             punct,
-            KeyDef("enter", "↵", KeyAction.Enter, 1.6f, KeyStyle.PRIMARY_ACTION, a11yLabel = "Return"),
+            KeyDef("enter", fc.enterLabel, KeyAction.Enter, if (fc.enter == EnterAction.RETURN) 1.6f else 2.0f, KeyStyle.PRIMARY_ACTION, a11yLabel = fc.enterA11y),
         ))
     }
 
-    fun numbers(mode: InputMode): LayerDef {
+    fun numbers(mode: InputMode, fc: FieldLayoutContext = FieldLayoutContext()): LayerDef {
         val t = { s: String -> KeyDef("t_$s", s, KeyAction.Text(s), longPress = LongPress.symbolAlternates(s)) }
         val rows = listOf(
             RowDef("1234567890".map { t(it.toString()) }),
             RowDef(listOf("-", "/", ":", ";", "(", ")", "₹", "&", "@", "\"").map(t)),
             RowDef(listOf(fn("sym", "#+=", KeyAction.GoLayer(Layer.SYMBOLS), 1.5f, "More symbols")) +
                 listOf(".", ",", "?", "!", "'").map(t) + fn("bksp", "⌫", KeyAction.Backspace, 1.5f, "Delete")),
-            bottomRow(mode, Layer.ALPHA, "ABC", "Letters"),
+            bottomRow(mode, Layer.ALPHA, "ABC", "Letters", fc),
         )
         return LayerDef(Layer.NUMBERS, rows)
     }
 
-    fun symbols(mode: InputMode): LayerDef {
+    fun symbols(mode: InputMode, fc: FieldLayoutContext = FieldLayoutContext()): LayerDef {
         val t = { s: String -> KeyDef("t_$s", s, KeyAction.Text(s), longPress = LongPress.symbolAlternates(s)) }
         val rows = listOf(
             RowDef(listOf("[", "]", "{", "}", "#", "%", "^", "*", "+", "=").map(t)),
             RowDef(listOf("_", "\\", "|", "~", "<", ">", "$", "€", "£", "•").map(t)),
             RowDef(listOf(fn("num", "123", KeyAction.GoLayer(Layer.NUMBERS), 1.5f, "Numbers")) +
                 listOf("।", "॥", "…", "°", "§").map(t) + fn("bksp", "⌫", KeyAction.Backspace, 1.5f, "Delete")),
-            bottomRow(mode, Layer.ALPHA, "ABC", "Letters"),
+            bottomRow(mode, Layer.ALPHA, "ABC", "Letters", fc),
         )
         return LayerDef(Layer.SYMBOLS, rows)
     }
@@ -108,11 +121,11 @@ object Layouts {
 
     private fun shiftSym(c: Char) = when (c) { ';' -> ':'; '\'' -> '"'; ',' -> '<'; '.' -> '>'; '/' -> '?'; '[' -> '{'; ']' -> '}'; else -> c }
 
-    fun forState(mode: InputMode, layer: Layer, shift: Boolean, numberRow: Boolean): LayerDef = when (layer) {
-        Layer.NUMBERS -> numbers(mode)
-        Layer.SYMBOLS -> symbols(mode)
+    fun forState(mode: InputMode, layer: Layer, shift: Boolean, numberRow: Boolean, fc: FieldLayoutContext = FieldLayoutContext()): LayerDef = when (layer) {
+        Layer.NUMBERS -> numbers(mode, fc)
+        Layer.SYMBOLS -> symbols(mode, fc)
         Layer.IAST -> iast(shift)
         Layer.INSCRIPT, Layer.INSCRIPT_SHIFT -> inscript(shift)
-        else -> if (mode == InputMode.DEVANAGARI) inscript(shift) else alpha(mode, shift, numberRow)
+        else -> if (mode == InputMode.DEVANAGARI) inscript(shift) else alpha(mode, shift, numberRow, fc)
     }
 }

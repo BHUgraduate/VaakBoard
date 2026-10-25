@@ -139,6 +139,20 @@ class LayoutTest {
         assertTrue("é" in en)
     }
 
+    @Test fun fieldAwareBottomRowAndEnterLabel() {
+        fun ids(fc: FieldLayoutContext) = Layouts.alpha(InputMode.HINDI, false, false, fc).rows.last().keys
+        val email = ids(FieldLayoutContext(app.vaakboard.core.privacy.FieldKind.EMAIL))
+        assertTrue(email.any { it.id == "at" && it.longPress.contains(".com") })
+        val url = ids(FieldLayoutContext(app.vaakboard.core.privacy.FieldKind.URL))
+        assertTrue(url.any { it.id == "slash" && it.longPress.contains(".com") })
+        assertTrue(ids(FieldLayoutContext()).any { it.id == "danda" })
+        val search = ids(FieldLayoutContext(enter = app.vaakboard.core.privacy.EnterAction.SEARCH)).first { it.id == "enter" }
+        assertEquals("Search", search.label); assertEquals("Search", search.a11yLabel)
+        assertEquals("Return", ids(FieldLayoutContext()).first { it.id == "enter" }.a11yLabel)
+        // numbers and symbols layers follow the same field context
+        assertTrue(Layouts.numbers(InputMode.HINDI, FieldLayoutContext(app.vaakboard.core.privacy.FieldKind.EMAIL)).rows.last().keys.any { it.id == "at" })
+    }
+
     @Test fun everyKeyIsAccessible() {
         for (layer in allLayers()) for (k in layer.rows.flatMap { it.keys }) {
             assertTrue(k.a11yLabel.isNotBlank(), "${layer.layer}/${k.id}")

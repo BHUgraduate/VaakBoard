@@ -68,6 +68,12 @@ class InputSession(
 
     private fun applyPolicy() { user.learningEnabled = policy.learn }
 
+    /** True while a Roman word is being composed (the shell uses it to tell its own edits from the user moving the cursor). */
+    val isComposing: Boolean get() = roman.isNotEmpty() || english.isNotEmpty()
+
+    /** Commit anything pending; call when the keyboard hides or the field loses focus. */
+    fun flush() = safely("flush") { flushAll(); endToken() }
+
     // ===== key events ==============================================================================================
 
     fun onChar(c: Char) = safely("onChar") {
