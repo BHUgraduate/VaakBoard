@@ -1,0 +1,72 @@
+name: VaakBoard
+options:
+  bundleIdPrefix: app.vaakboard
+  deploymentTarget:
+    iOS: "15.0"
+  createIntermediateGroups: true
+  developmentLanguage: en
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1,2"          # iPhone and iPad
+    CODE_SIGN_STYLE: Automatic
+    # Set DEVELOPMENT_TEAM in Xcode (Signing & Capabilities) to run on a device.
+
+targets:
+  VaakBoard:
+    type: application
+    platform: iOS
+    sources:
+      - App
+    dependencies:
+      - target: VaakBoardKeyboard
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: VaakBoard
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.vaakboard.ios
+
+  VaakBoardKeyboard:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Keyboard
+      # The dictionaries are shared with the Android app: folder references keep their names (lexicon/, corpus/) in the bundle.
+      - path: ../core/src/commonMain/resources/lexicon
+        type: folder
+        buildPhase: resources
+      - path: ../core/src/commonMain/resources/corpus
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - framework: ../core/build/XCFrameworks/release/VaakCore.xcframework
+        embed: false          # static framework: linked into the extension
+    info:
+      path: Keyboard/Info.plist
+      properties:
+        CFBundleDisplayName: VaakBoard
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.keyboard-service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).KeyboardViewController
+          NSExtensionAttributes:
+            IsASCIICapable: false
+            PrefersRightToLeft: false
+            PrimaryLanguage: hi-IN
+            RequestsOpenAccess: false     # nothing here needs Full Access; haptics are used only if the user grants it
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.vaakboard.ios.keyboard

@@ -14,10 +14,10 @@ jobs:
         with: { distribution: temurin, java-version: 21 }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: 8.14.3 }
-      - run: gradle :core:test --no-daemon
+      - run: gradle :core:jvmTest --no-daemon
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: core-test-report, path: core/build/reports/tests/test }
+        with: { name: core-test-report, path: core/build/reports/tests/jvmTest }
 
   android:
     name: Android debug APK
@@ -41,3 +41,53 @@ jobs:
         with:
           name: vaakboard-debug-apk
           path: android/app/build/outputs/apk/debug/*.apk
+
+  ios:
+    name: iPad / iPhone build (macOS)
+    runs-on: macos-15
+    needs: core
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: 8.14.3 }
+      # The same tests, compiled to native macOS code: this is what proves the engine behaves identically off the JVM.
+      - name: Engine tests, native (Kotlin/Native on macOS)
+        run: gradle :core:macosArm64Test --no-daemon
+      - name: Build the VaakCore XCFramework (iOS device + simulator)
+        run: gradle :core:assembleVaakCoreReleaseXCFramework --no-daemon
+      - name: Generate the Xcode project
+        working-directory: ios
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build for iPad/iPhone (unsigned device build) and archive
+        working-directory: ios
+        run: |
+          xcodebuild archive -project VaakBoard.xcodeproj -scheme VaakBoard -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath build/VaakBoard.xcarchive \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" | tail -40
+      - name: Package unsigned IPA
+        working-directory: ios
+        run: |
+          rm -rf build/ipa && mkdir -p build/ipa/Payload
+          cp -R build/VaakBoard.xcarchive/Products/Applications/VaakBoard.app build/ipa/Payload/
+          (cd build/ipa && zip -qry ../VaakBoard-unsigned.ipa Payload)
+          ls -la build/VaakBoard-unsigned.ipa
+          unzip -l build/VaakBoard-unsigned.ipa | grep -E "appex|VaakBoardKeyboard|lexicon/hindi.tsv" | head
+      - name: Build for the iPad simulator
+        working-directory: ios
+        run: |
+          xcodebuild build -project VaakBoard.xcodeproj -scheme VaakBoard -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build/sim \
+            CODE_SIGNING_ALLOWED=NO | tail -20
+          (cd build/sim/Build/Products/Debug-iphonesimulator && zip -qry ../../../../VaakBoard-simulator.zip VaakBoard.app)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vaakboard-ios-unsigned-ipa
+          path: ios/build/VaakBoard-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vaakboard-ios-simulator-app
+          path: ios/build/VaakBoard-simulator.zip

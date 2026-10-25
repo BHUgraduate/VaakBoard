@@ -245,6 +245,7 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
             is KeyAction.ModeSwitch -> stepMode(1)
             is KeyAction.Voice -> startVoice()
             is KeyAction.DismissKeyboard -> requestHideSelf(0)
+            is KeyAction.NextKeyboard -> {}                       // Android has the system switcher; this key is iOS-only
         }
     }
 
