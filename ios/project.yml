@@ -12,6 +12,8 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     TARGETED_DEVICE_FAMILY: "1,2"          # iPhone and iPad
     CODE_SIGN_STYLE: Automatic
+    # The engine is built for iOS devices and Apple-silicon simulators only (no Intel-Mac simulator slice).
+    EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
     # Set DEVELOPMENT_TEAM in Xcode (Signing & Capabilities) to run on a device.
 
 targets:
