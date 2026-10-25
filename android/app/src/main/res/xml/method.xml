@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<input-method xmlns:android="http://schemas.android.com/apk/res/android"
+    android:settingsActivity="app.vaakboard.SettingsActivity"
+    android:supportsSwitchingToNextInputMethod="true">
+    <subtype android:label="@string/subtype_hindi" android:imeSubtypeLocale="hi_IN" android:imeSubtypeMode="keyboard" />
+    <subtype android:label="@string/subtype_sanskrit" android:imeSubtypeLocale="sa_IN" android:imeSubtypeMode="keyboard" />
+    <subtype android:label="@string/subtype_english" android:imeSubtypeLocale="en_IN" android:imeSubtypeMode="keyboard" />
+</input-method>
