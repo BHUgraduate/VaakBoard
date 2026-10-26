@@ -10,6 +10,8 @@ data class LexEntry(
     val tags: Set<String>,
     val fine: String,
     val coarse: String,
+    /** Number of doubled consonants in the written form (उत्तर = 1, उतरा = 0). Spelling folds ignore doubling; ranking does not. */
+    val gem: Int = 0,
 )
 
 data class LexMatch(val entry: LexEntry, val distance: Double)
@@ -97,7 +99,7 @@ class Lexicon(val name: String, entries: List<LexEntry>, indexRoman: Boolean = t
             val w = UnicodeText.normalize(word)
             if (!fold) return LexEntry(w, freq, tags, "", "")
             val fine = RomanFold.fine(w)
-            return LexEntry(w, freq, tags, fine, RomanFold.coarse(fine))
+            return LexEntry(w, freq, tags, fine, RomanFold.coarse(fine), RomanFold.geminates(w))
         }
 
         /** TSV: `word<TAB>frequency<TAB>tag,tag`. `#` starts a comment. Frequency and tags are optional. */

@@ -18,7 +18,8 @@ private enum class VowelId(val independent: String, val matra: String) {
 }
 
 private sealed interface Unit {
-    data class Cons(val deva: String, val roman: String) : Unit
+    /** [loose]: the letter came from a plain-ASCII digraph ("sh") rather than an explicit IAST/ITRANS letter, so spelling rules may refine it. */
+    data class Cons(val deva: String, val roman: String, val loose: Boolean = false) : Unit
     data class Vow(val id: VowelId) : Unit
     data class Mark(val ch: Char) : Unit
     data class Lit(val text: String) : Unit
@@ -43,9 +44,11 @@ class RomanToDevanagari(private val style: TranslitStyle, private val hindiHeuri
     fun convertWord(raw: String): String {
         val word = prepare(UnicodeText.normalize(raw))
         val iast = hasIastLetters(word)
+        val strict = word.any { it in STRICT_IAST_LETTERS }          // letters that name one exact phoneme; ṃ / ḥ alone do not make a word "strict"
         var units = tokenize(word, iast)
+        if (!strict) units = applyRetroflexHarmony(units)
         if (style == TranslitStyle.HINDI && hindiHeuristics && !iast) units = applyHindiHeuristics(units)
-        return build(applyNasalRules(applyVocalicR(units, iast), iast), iast)
+        return build(applyNasalRules(applyVocalicR(units, strict), iast), iast)
     }
 
     // ---- preprocessing --------------------------------------------------------------------------------
@@ -110,20 +113,56 @@ class RomanToDevanagari(private val style: TranslitStyle, private val hindiHeuri
 
     /**
      * ASCII Sanskrit has no letter for ṛ: people write "krtam", "prthvi", "amrta". An "r" squeezed between two
-     * consonants cannot be a consonant (no Sanskrit syllable is built that way), so it is the vowel ṛ.
-     * Not applied to Hindi style, where "kripa" / "krishna" use "ri".
+     * consonants cannot be a consonant (no Sanskrit syllable is built that way), so it is the vowel ṛ (Sanskrit style only).
+     * In both styles the common spelling "ri" is ṛ when a consonant stands on each side (kripa, krishna, prakriti, drishti)
+     * unless it is one of the prefixes tri- / pri- / shri- or is followed by "y" (kriya, priya): those are r + i.
+     * Words with an explicit IAST letter (ā ṭ ś …) are never reinterpreted.
      */
-    private fun applyVocalicR(units: List<Unit>, iast: Boolean): List<Unit> {
-        if (style != TranslitStyle.SANSKRIT || iast) return units
+    private fun applyVocalicR(units: List<Unit>, strict: Boolean): List<Unit> {
+        if (strict) return units
+        val sanskrit = style == TranslitStyle.SANSKRIT
         val out = ArrayList<Unit>(units.size + 1)
-        for ((idx, u) in units.withIndex()) {
-            val prev = units.getOrNull(idx - 1); val next = units.getOrNull(idx + 1)
-            if (u is Unit.Cons && u.roman == "r" && prev is Unit.Cons && next is Unit.Cons && prev.roman != "r") {
-                out += Unit.Vow(VowelId.RI)
-            } else out += u
+        var idx = 0
+        while (idx < units.size) {
+            val u = units[idx]
+            val prev = units.getOrNull(idx - 1); val next = units.getOrNull(idx + 1); val after = units.getOrNull(idx + 2)
+            when {
+                sanskrit && u is Unit.Cons && u.roman == "r" && prev is Unit.Cons && next is Unit.Cons && prev.roman != "r" -> { out += Unit.Vow(VowelId.RI); idx++ }
+                // "ri" between a consonant and another consonant is ṛ (kṛṣṇa, prakṛti, dṛṣṭi, sṛṣṭi) — except the prefixes
+                // tri-/pri-/śri- and "-riy-" (kriyā, priya), which really are r + i.
+                u is Unit.Cons && u.roman == "r" && prev is Unit.Cons && next is Unit.Vow && next.id == VowelId.I &&
+                    after is Unit.Cons && after.roman != "y" && prev.roman !in NO_VOCALIC_BEFORE_RI -> { out += Unit.Vow(VowelId.RI); idx += 2 }
+                else -> { out += u; idx++ }
+            }
         }
         return out
     }
+
+    /**
+     * Sanskrit-origin words write ष (not श) before a dental ट-class stop it turns retroflex: drishti → दृष्टि, ashtami →
+     * अष्टमी, vishnu → विष्णु, krishna → कृष्ण, rashtra → राष्ट्र. Only a plain "sh" is refined; an explicit ś or ṣ is
+     * trusted as typed. "prashna" (प्रश्न) is the one common exception.
+     */
+    private fun applyRetroflexHarmony(units: List<Unit>): List<Unit> {
+        if (units.size < 2) return units
+        val out = ArrayList(units)
+        for (i in 0 until out.size - 1) {
+            val u = out[i] as? Unit.Cons ?: continue
+            if (!u.loose || u.deva != "श") continue
+            val next = out[i + 1] as? Unit.Cons ?: continue
+            val retroflex = when (next.roman) {
+                "t" -> cons("ट", "ṭ")
+                "th" -> cons("ठ", "ṭh")
+                "n" -> if (isPrashna(out, i)) null else cons("ण", "ṇ")
+                else -> null
+            } ?: continue
+            out[i] = cons("ष", "ṣ"); out[i + 1] = retroflex
+        }
+        return out
+    }
+
+    private fun isPrashna(u: List<Unit>, shIndex: Int): Boolean =
+        shIndex == 3 && (u[2] as? Unit.Vow)?.id == VowelId.A && (u[1] as? Unit.Cons)?.roman == "r" && (u[0] as? Unit.Cons)?.roman == "p"
 
     // ---- Hinglish heuristics ---------------------------------------------------------------------------------------
 
@@ -150,6 +189,8 @@ class RomanToDevanagari(private val style: TranslitStyle, private val hindiHeuri
                 u = u.subList(0, u.size - 2) + Unit.Vow(VowelId.A) + c2 + last
             }
         }
+        // 2b. a final "y" after a consonant is the English-style -ī: mummy → मम्मी, daddy → डैडी, baby → बेबी
+        if (u.size >= 3 && last is Unit.Cons && last.roman == "y" && beforeLast is Unit.Cons) u = u.dropLast(1) + Unit.Vow(VowelId.II)
         // 3. a final single "a" after ONE consonant is long (mera, kya, tha, apna). After a conjunct it is the short
         //    final a of a Sanskrit-origin noun that Hindi drops (ratna → रत्न, mantra → मन्त्र, prashna → प्रश्न).
         val l2 = u.last()
@@ -232,6 +273,7 @@ class RomanToDevanagari(private val style: TranslitStyle, private val hindiHeuri
 
     companion object {
         private const val IAST_LETTERS = "āīūṛṝḷḹṅñṭḍṇśṣṃṁḥēōḻ"
+        private const val STRICT_IAST_LETTERS = "āīūṛṝḷḹṅñṭḍṇśṣēōḻ"
 
         private val N_BEFORE_HINDI = setOf(
             "k", "kh", "g", "gh", "c", "chh", "j", "jh", "ṭ", "ṭh", "ḍ", "ḍh",
@@ -240,6 +282,7 @@ class RomanToDevanagari(private val style: TranslitStyle, private val hindiHeuri
         // first consonant of a verb-ending cluster that is *not* a conjunct (karna, lagta, dekhna, usne, bolte, sakta)
         private val VERB_C1 = setOf("r", "l", "g", "gh", "h", "kh", "m", "b", "bh", "n", "c", "chh", "jh", "dh", "k", "p", "s", "ṭ", "ḍ")
         private val VERB_C2 = setOf("n", "t", "k")
+        private val NO_VOCALIC_BEFORE_RI = setOf("t", "p", "ś")
         private val M_BEFORE_HINDI = setOf("p", "ph", "b", "bh", "s")
         private val BEFORE_SANSKRIT = setOf("s", "ś", "ṣ", "h")
 
@@ -267,7 +310,7 @@ class RomanToDevanagari(private val style: TranslitStyle, private val hindiHeuri
             put("p", c("प", "p")); put("ph", c("फ", "ph")); put("b", c("ब", "b")); put("bh", c("भ", "bh")); put("m", c("म", "m"))
             // semivowels, sibilants, h
             put("y", c("य", "y")); put("r", c("र", "r")); put("l", c("ल", "l")); put("v", c("व", "v")); put("w", c("व", "v"))
-            put("ś", c("श", "ś")); put("sh", c("श", "ś")); put("ṣ", c("ष", "ṣ")); put("Sh", c("ष", "ṣ")); put("shh", c("ष", "ṣ")); put("S", c("ष", "ṣ"))
+            put("ś", c("श", "ś")); put("sh", Unit.Cons("श", "ś", loose = true)); put("ṣ", c("ष", "ṣ")); put("Sh", c("ष", "ṣ")); put("shh", c("ष", "ṣ")); put("S", c("ष", "ṣ"))
             put("s", c("स", "s")); put("h", c("ह", "h")); put("ḻ", c("ळ", "ḻ")); put("L", c("ळ", "ḻ"))
             // nukta letters (Hindi loan words)
             put("q", c("क़", "q")); put("z", c("ज़", "z")); put("f", c("फ़", "f"))
