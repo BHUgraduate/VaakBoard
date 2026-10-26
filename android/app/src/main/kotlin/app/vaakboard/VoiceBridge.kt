@@ -11,13 +11,20 @@ import android.os.Looper
  */
 object VoiceBridge {
     @Volatile var pending: String? = null
+    @Volatile private var pendingAt = 0L
+    private const val MAX_HOLD_MS = 2 * 60_000L
     @Volatile var onResult: (() -> Unit)? = null
     private val main = Handler(Looper.getMainLooper())
 
     fun deliver(text: String) {
-        pending = text
+        pending = text; pendingAt = android.os.SystemClock.elapsedRealtime()
         main.postDelayed({ onResult?.invoke() }, 350)
     }
 
-    fun take(): String? = pending.also { pending = null }
+    /** Dictation that has waited more than two minutes for an editor is dropped: spoken text must not linger in memory. */
+    fun take(): String? {
+        val text = pending
+        pending = null
+        return text?.takeIf { android.os.SystemClock.elapsedRealtime() - pendingAt <= MAX_HOLD_MS }
+    }
 }

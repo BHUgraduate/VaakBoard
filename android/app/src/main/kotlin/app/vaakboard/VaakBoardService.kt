@@ -227,11 +227,14 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
 
     // ---- gestures from the view ------------------------------------------------------------------------------------------
 
+    private var downFeedbackGiven = false
+    override fun onKeyDown(key: KeyDef) { feedback.key(key.action); downFeedbackGiven = true }
+
     override fun modeLabels(): List<String> = enabledModes().map { it.nativeLabel }
 
     override fun onOutputs(outputs: List<GestureOutput>) {
         for (o in outputs) when (o) {
-            is GestureOutput.Press -> { feedback.key(o.action); press(o.action) }
+            is GestureOutput.Press -> { if (downFeedbackGiven) downFeedbackGiven = false else feedback.key(o.action); press(o.action) }
             is GestureOutput.CursorMove -> if (settings.spaceCursorSwipe) { session.moveCursor(o.delta); feedback.longPress() }
             is GestureOutput.DeleteWord -> { session.onDeleteWord(); feedback.key(KeyAction.Backspace) }
             is GestureOutput.ModeStep -> stepMode(o.direction)

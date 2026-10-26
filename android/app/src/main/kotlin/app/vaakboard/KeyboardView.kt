@@ -43,6 +43,8 @@ class KeyboardView(context: Context) : View(context) {
         fun onOutputs(outputs: List<GestureOutput>)
         fun onStripPick(item: StripItem)
         fun modeLabels(): List<String>
+        /** A finger touched a key: haptics and sound fire now, not when it lifts — the first 50 ms decide how responsive a keyboard feels. */
+        fun onKeyDown(key: app.vaakboard.core.layout.KeyDef)
         fun onViewWidth(widthDp: Float)
     }
 
@@ -336,7 +338,7 @@ class KeyboardView(context: Context) : View(context) {
                 val c = KeyGestureController({ layout!! }, { listener?.modeLabels().orEmpty() }, gestureConfig)
                 controllers.put(id, c)
                 val xd = x / d; val yd = y / d
-                LayoutEngine.hitTest(lay, xd, yd)?.let { pressed.put(id, it) }
+                LayoutEngine.hitTest(lay, xd, yd)?.let { pressed.put(id, it); listener?.onKeyDown(it.def) }
                 dispatch(c.down(xd, yd, e.eventTime))
                 removeCallbacks(ticker); post(ticker)
                 invalidate()
