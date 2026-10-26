@@ -49,10 +49,19 @@ class Ranker(private val weights: Map<String, Double>) {
 }
 
 class PredictionEngine(
-    private val sources: List<CandidateSource>,
+    sourceProvider: Lazy<List<CandidateSource>>,
     private val ranker: Ranker = Ranker.DEFAULT,
-    private val english: Lexicon? = null,
+    private val englishProvider: Lazy<Lexicon?> = lazyOf(null),
 ) {
+    constructor(sources: List<CandidateSource>, ranker: Ranker = Ranker.DEFAULT, english: Lexicon? = null) :
+        this(lazyOf(sources), ranker, lazyOf(english))
+
+    private val sources by sourceProvider
+    private val english by englishProvider
+
+    /** Builds the models now (reads the corpora). Call from a background thread at start-up. */
+    fun preload() { sources; english }
+
     fun englishCompletions(prefix: String, limit: Int): List<String> =
         english?.completions(prefix.lowercase(), limit)?.map { e ->
             if (prefix.firstOrNull()?.isUpperCase() == true) e.word.replaceFirstChar { it.uppercase() } else e.word
@@ -67,13 +76,16 @@ class PredictionEngine(
 
     companion object {
         fun bundled(user: UserDictionary? = null, lexicons: Lexicons = Lexicons.bundled): PredictionEngine {
-            val hi = NgramModel.fromResource("corpus/hindi.txt")
-            val sa = NgramModel.fromResource("corpus/sanskrit.txt")
-            val list = mutableListOf<CandidateSource>(
-                NgramSource(hi, sa), PhraseSource(), GrammarSource(lexicons), LexiconSource(lexicons), CompoundSource(lexicons),
-            )
-            if (user != null) list.add(0, UserSource(user))
-            return PredictionEngine(list, Ranker.DEFAULT, lexicons.english)
+            val sources = lazy {
+                val hi = NgramModel.fromResource("corpus/hindi.txt")
+                val sa = NgramModel.fromResource("corpus/sanskrit.txt")
+                val list = mutableListOf<CandidateSource>(
+                    NgramSource(hi, sa), PhraseSource(), GrammarSource(lexicons), LexiconSource(lexicons), CompoundSource(lexicons),
+                )
+                if (user != null) list.add(0, UserSource(user))
+                list.toList()
+            }
+            return PredictionEngine(sources, Ranker.DEFAULT, lazy { lexicons.english })
         }
     }
 }

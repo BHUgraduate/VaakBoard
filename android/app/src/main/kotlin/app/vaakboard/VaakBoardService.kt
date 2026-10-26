@@ -22,6 +22,7 @@ import app.vaakboard.core.gesture.GestureConfig
 import app.vaakboard.core.gesture.GestureOutput
 import app.vaakboard.core.gesture.ShiftState
 import app.vaakboard.core.layout.*
+import app.vaakboard.core.lexicon.Lexicons
 import app.vaakboard.core.personal.UserDictionary
 import app.vaakboard.core.predict.PredictionEngine
 import app.vaakboard.core.privacy.Diagnostics
@@ -78,6 +79,7 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
         emojiRecents.load(store.recents("emoji")); symbolRecents.load(store.recents("symbols"))
         clipboard.loadPinned(store.pinnedClips(), System.currentTimeMillis())
         buildSession()
+        warmUp()
         VoiceBridge.onResult = { insertPendingVoice() }
         updateClipboardListener()
     }
@@ -86,10 +88,27 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
         val editor = AndroidEditor({ currentInputConnection }, { currentInfo })
         val gateway: EditorGateway = if (settings.compatibilityMode) CompatEditor(editor) else editor
         val engine = TransliterationEngine(user = user)
+        val predictor = PredictionEngine.bundled(user)
+        warmPredictor = predictor
         session = InputSession(
-            gateway, engine, PredictionEngine.bundled(user), AutoCorrector(user = user), user,
+            gateway, engine, predictor, AutoCorrector(user = user), user,
             settings.toSession(SessionSettings()), diagnostics,
         ).also { it.autoCapitalize = settings.autoCapitalize }
+    }
+
+    private var warmPredictor: PredictionEngine? = null
+
+    /**
+     * The dictionaries are read and indexed on first use, which would stall the first keystroke. Start that work now, on
+     * background threads (one per dictionary, below normal priority), so it is usually finished before the person types.
+     */
+    private fun warmUp() {
+        val lex = Lexicons.bundled
+        val predictor = warmPredictor
+        val jobs = listOf<() -> Unit>({ lex.sanskrit }, { lex.hindi }, { lex.names; lex.english }, { predictor?.preload() })
+        for (job in jobs) Thread {
+            try { job() } catch (_: Throwable) { /* the engines load again, and degrade, on first use */ }
+        }.apply { isDaemon = true; name = "vaakboard-warmup"; priority = Thread.NORM_PRIORITY - 1 }.start()
     }
 
     override fun onCreateInputView(): View {

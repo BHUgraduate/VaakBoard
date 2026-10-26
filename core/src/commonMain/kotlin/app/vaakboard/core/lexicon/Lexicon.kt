@@ -84,6 +84,10 @@ class Lexicon(val name: String, entries: List<LexEntry>, indexRoman: Boolean = t
         return found.sortedByDescending { it.freq }.take(limit)
     }
 
+    private val byLength: Map<Int, List<LexEntry>> by lazy { all.groupBy { it.word.length } }
+    /** Entries whose written form has exactly [length] UTF-16 units (candidate pool for one-edit spelling checks). */
+    fun withLength(length: Int): List<LexEntry> = byLength[length].orEmpty()
+
     private val byTag = HashMap<String, List<LexEntry>>()
 
     /** Entries carrying [tag], most frequent first. The (sorted) list per tag is built once, not on every call. */

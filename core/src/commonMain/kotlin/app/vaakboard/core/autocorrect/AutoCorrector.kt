@@ -23,7 +23,7 @@ class AutoCorrector(
     private val user: UserDictionary? = null,
     var level: CorrectionLevel = CorrectionLevel.NORMAL,
 ) {
-    private val segmenter = CompoundSegmenter(lexicons)
+    private val segmenter by lazy { CompoundSegmenter(lexicons) }
 
     fun correctDevanagari(word: String, sanskritMode: Boolean): Correction? {
         if (level == CorrectionLevel.OFF || word.length < 4) return null
@@ -53,7 +53,7 @@ class AutoCorrector(
         val w = word.lowercase()
         if (w in lexicons.english || user?.contains(word) == true || user?.isProtected(word) == true) return null
         if (word.any { it.isDigit() } || word.drop(1).any { it.isUpperCase() }) return null
-        val cands = lexicons.english.entries().filter { kotlin.math.abs(it.word.length - w.length) <= 1 && oneEdit(w, it.word) }
+        val cands = (w.length - 1..w.length + 1).flatMap { lexicons.english.withLength(it) }.filter { oneEdit(w, it.word) }
         val best = cands.maxByOrNull { it.freq } ?: return null
         if (cands.size > 1 && cands.count { it.freq * 3 > best.freq } > 1) return null
         val fixed = if (word[0].isUpperCase()) best.word.replaceFirstChar { it.uppercase() } else best.word
