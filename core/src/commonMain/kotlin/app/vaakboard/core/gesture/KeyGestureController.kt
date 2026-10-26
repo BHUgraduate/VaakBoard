@@ -53,6 +53,7 @@ class KeyGestureController(
     private var downT = 0L
     private var lastX = 0f
     private var popupLeft = 0f
+    private var popupItemW = 40f
     private var popupItems: List<String> = emptyList()
     private var popupSel = 0
     private var repeats = 0
@@ -104,7 +105,7 @@ class KeyGestureController(
                 out += GestureOutput.DeleteWord; downX = x            // keep sliding left → keep deleting words
             }
             S.POPUP, S.MODE_MENU -> {
-                val sel = ((x - popupLeft) / config.popupItemWidthDp).let { floor(it).toInt() }.coerceIn(0, popupItems.size - 1)
+                val sel = ((x - popupLeft) / popupItemW).let { floor(it).toInt() }.coerceIn(0, popupItems.size - 1)
                 if (sel != popupSel) { popupSel = sel; out += GestureOutput.PopupMove(sel) }
             }
             else -> {}
@@ -180,12 +181,17 @@ class KeyGestureController(
 
     private fun openPopup(k: PlacedKey, items: List<String>, out: MutableList<GestureOutput>, mode: Boolean) {
         val lay = layout()
-        val w = items.size * config.popupItemWidthDp
+        // Every alternate must fit inside the window: narrow windows shrink the items (down to a 30 dp touch width) before anything is cut.
+        val itemW = min(config.popupItemWidthDp, max(MIN_POPUP_ITEM, (lay.widthDp - 8f) / items.size))
+        val visible = if (items.size * itemW > lay.widthDp) items.take(max(1, ((lay.widthDp - 8f) / itemW).toInt())) else items
+        val w = visible.size * itemW
+        popupItemW = itemW
         popupLeft = (k.rect.centerX - w / 2).coerceIn(0f, max(0f, lay.widthDp - w))
-        popupItems = items; popupSel = 0
+        popupItems = visible; popupSel = 0
         state = if (mode) S.MODE_MENU else S.POPUP
         out += GestureOutput.Preview(null)
-        out += GestureOutput.PopupOpen(items, 0, Rect(popupLeft, k.rect.top - lay.rowHeightDp, popupLeft + w, k.rect.top), config.popupItemWidthDp)
+        val top = max(0f, k.rect.top - lay.rowHeightDp)
+        out += GestureOutput.PopupOpen(visible, 0, Rect(popupLeft, top, popupLeft + w, top + lay.rowHeightDp), itemW)
     }
 
     private fun openModeMenu(k: PlacedKey, out: MutableList<GestureOutput>) {
@@ -194,6 +200,8 @@ class KeyGestureController(
     }
 
     private fun showsPreview(k: PlacedKey) = k.def.style == KeyStyle.LETTER && k.def.action is KeyAction.Text
+
+    private companion object { const val MIN_POPUP_ITEM = 30f }
 
     private fun cancelSilently() = reset()
     private fun reset() { state = S.IDLE; key = null; repeats = 0; popupItems = emptyList() }
