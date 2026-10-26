@@ -46,6 +46,8 @@ class NgramModel(corpus: String) {
         val biMap = bi[p1]
         val triSum = triMap?.values?.sum()?.toDouble() ?: 0.0
         val biSum = biMap?.values?.sum()?.toDouble() ?: 0.0
+        // No evidence about what follows this word: say nothing rather than offering the corpus's most common words.
+        if (prefix.isEmpty() && triSum == 0.0 && biSum == 0.0) return emptyList()
         val cands = HashSet<String>()
         triMap?.keys?.let(cands::addAll); biMap?.keys?.let(cands::addAll)
         if (prefix.isNotEmpty() || cands.isEmpty()) uni.keys.filterTo(cands) { it.startsWith(prefix) }
@@ -66,6 +68,9 @@ class NgramModel(corpus: String) {
 
     companion object {
         const val BOS = "<s>"
-        fun fromResource(path: String): NgramModel = NgramModel(app.vaakboard.core.unicode.Resources.readText(path))
+        /** Several corpus files are one model: the first is the main text, the rest add everyday sentences. */
+        fun fromResources(vararg paths: String): NgramModel =
+            NgramModel(paths.joinToString("\n") { app.vaakboard.core.unicode.Resources.readText(it) })
+        fun fromResource(path: String): NgramModel = fromResources(path)
     }
 }

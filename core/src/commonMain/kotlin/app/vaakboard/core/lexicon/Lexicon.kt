@@ -63,6 +63,9 @@ class Lexicon(val name: String, entries: List<LexEntry>, indexRoman: Boolean = t
                 if (!seen.add(e)) continue
                 val ef = if (stripFinalSchwa) e.fine.removeSuffix("a") else e.fine
                 var d = RomanFold.distance(tf, ef, schwaCost)
+                // Hinglish drops a final nasal (mai/मैं, nahi/नहीं, hu/हूँ) and adds a final h after a vowel (toh/तो): cheap, not free.
+                if (e.word.endsWith('ं') || e.word.endsWith('ँ')) if (ef.endsWith("n")) d = minOf(d, RomanFold.distance(tf, ef.dropLast(1), schwaCost) + 0.1)
+                if (tf.endsWith("h") && tf.length > 2 && tf[tf.length - 2] in "aeiou" && !ef.endsWith("h")) d = minOf(d, RomanFold.distance(tf.dropLast(1), ef, schwaCost) + 0.12)
                 // a typed final "a" is evidence of an -ā ending: kehna is कहना, not कहाँ
                 if (stripFinalSchwa && typedFine.endsWith("a") && !e.fine.endsWith("a")) d += 0.25
                 if (d <= maxDistance) out += LexMatch(e, d)

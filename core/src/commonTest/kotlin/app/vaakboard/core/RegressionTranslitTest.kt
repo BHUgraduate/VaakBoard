@@ -84,3 +84,14 @@ class RegressionTranslitTest {
         assertFalse(engine.candidates("uttar", TranslitContext(TranslitStyle.HINDI), 1).first().isLatin)
     }
 }
+
+class HinglishRegressionTest {
+    private val engine = TransliterationEngine()
+    private fun hi(w: String) = engine.best(w, TranslitContext(TranslitStyle.HINDI))
+
+    @Test fun finalNasalAndFinalHAreForgiven() {
+        val cases = mapOf("mai" to "मैं", "main" to "मैं", "nahi" to "नहीं", "nahin" to "नहीं", "toh" to "तो", "hoon" to "हूँ", "hun" to "हूँ",
+            "haan" to "हाँ", "hain" to "हैं", "mein" to "में", "kyun" to "क्यूँ")
+        for ((r, d) in cases) assertEquals(d, hi(r), r)
+    }
+}
