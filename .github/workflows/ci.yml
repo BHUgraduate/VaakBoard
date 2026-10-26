@@ -41,3 +41,12 @@ jobs:
         with:
           name: vaakboard-debug-apk
           path: android/app/build/outputs/apk/debug/*.apk
+      # The shrunk (R8) release build must keep working: resources, the service entry point, everything. Signed with the debug key
+      # unless real signing secrets are configured, so it is a test build only.
+      - name: Assemble release APK (R8, shrunk resources)
+        working-directory: android
+        run: gradle :app:assembleRelease --no-daemon --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vaakboard-release-test-apk
+          path: android/app/build/outputs/apk/release/*.apk
