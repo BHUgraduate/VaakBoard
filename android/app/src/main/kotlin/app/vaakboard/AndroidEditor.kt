@@ -2,7 +2,9 @@ package app.vaakboard
 
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
+import app.vaakboard.core.unicode.UnicodeText
 import app.vaakboard.core.session.EditorGateway
 import kotlin.math.abs
 
@@ -31,15 +33,37 @@ class AndroidEditor(
     override fun deleteSelection() { connection()?.commitText("", 1) }
     override fun selectRange(start: Int, end: Int) { connection()?.setSelection(start, end) }
 
+    /**
+     * Moves the cursor by [delta] positions. DPAD key events are the most faithful (the host moves by its own notion of a
+     * character), so they come first. Some hosts ignore them; then the cursor is placed explicitly, one whole akshara or
+     * emoji at a time, so it can never land inside a conjunct or between a base letter and its vowel sign.
+     */
     override fun moveCursor(delta: Int) {
         val ic = connection() ?: return
         val key = if (delta < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT
+        var handled = true
         ic.beginBatchEdit()
+        try {
+            repeat(abs(delta)) {
+                val down = ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
+                val up = ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key))
+                if (!down || !up) handled = false
+            }
+        } finally { ic.endBatchEdit() }
+        if (!handled) moveBySelection(ic, delta)
+    }
+
+    private fun moveBySelection(ic: InputConnection, delta: Int) {
+        // Only the absolute selection is needed, so ask for the smallest text window the host will give.
+        val extracted = ic.getExtractedText(ExtractedTextRequest().apply { hintMaxChars = 1; hintMaxLines = 1 }, 0) ?: return
+        var pos = extracted.startOffset + if (delta < 0) extracted.selectionStart else extracted.selectionEnd
         repeat(abs(delta)) {
-            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
-            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key))
+            val n = if (delta < 0) UnicodeText.backspaceLength(ic.getTextBeforeCursor(16, 0) ?: "")
+                    else UnicodeText.forwardLength(ic.getTextAfterCursor(16, 0) ?: "")
+            if (n == 0) return
+            pos += if (delta < 0) -n else n
+            ic.setSelection(pos, pos)                         // the next unit is measured from the new cursor
         }
-        ic.endBatchEdit()
     }
 
     /** Honour the app's IME action (Search / Send / Go / Next / Done); otherwise insert a newline key press. */

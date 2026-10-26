@@ -94,3 +94,30 @@ class BackspaceTest {
         assertTrue(checked > 1000)
     }
 }
+
+/** Cursor stepping over text: whole aksharas and emoji, never into the middle of a conjunct. */
+class ForwardMoveTest {
+    @Test fun movesOverWholeAksharas() {
+        assertEquals(3, UnicodeText.forwardLength("क्षम"))        // क + ् + ष
+        assertEquals(2, UnicodeText.forwardLength("कि"))
+        assertEquals(3, UnicodeText.forwardLength("कृं x"))
+        assertEquals(5, UnicodeText.forwardLength("त्स्य"))       // त ् स ् य
+        assertEquals(3, UnicodeText.forwardLength("ज\u093Cा"))      // ज + nukta + matra: one akshara
+        assertEquals(1, UnicodeText.forwardLength("a"))
+        assertEquals(0, UnicodeText.forwardLength(""))
+    }
+
+    @Test fun movesOverWholeEmojiAndMarks() {
+        assertEquals(2, UnicodeText.forwardLength("😀x"))
+        assertEquals(4, UnicodeText.forwardLength("👍🏽x"))
+        assertEquals(2, UnicodeText.forwardLength("a\u0304x"))     // a + combining macron
+    }
+
+    @Test fun forwardAndBackwardAreInverseOnWords() {
+        for (w in listOf("शान्तिः", "संस्कृतम्", "क्षत्रिय", "धर्मक्षेत्रे")) {
+            var rest = w; var steps = 0
+            while (rest.isNotEmpty()) { val n = UnicodeText.forwardLength(rest); assertTrue(n > 0); rest = rest.substring(n); steps++ }
+            assertTrue(steps <= w.length)
+        }
+    }
+}

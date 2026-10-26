@@ -90,6 +90,39 @@ object UnicodeText {
         return end - start
     }
 
+    /**
+     * How many UTF-16 units the cursor passes when it moves one position right over [after]: a whole akshara (consonant,
+     * nukta, virama-joined consonants, vowel signs, nasal/visarga) or a whole emoji / base letter with its marks.
+     * Used when the host does not honour DPAD key events and the cursor has to be placed explicitly.
+     */
+    fun forwardLength(after: CharSequence): Int {
+        if (after.isEmpty()) return 0
+        var i = 0
+        val n = after.length
+        fun cp(at: Int): Int = if (after[at] in '\uD800'..'\uDBFF' && at + 1 < n && after[at + 1] in '\uDC00'..'\uDFFF')
+            0x10000 + ((after[at].code - 0xD800) shl 10) + (after[at + 1].code - 0xDC00) else after[at].code
+        if (Dev.isConsonant(after[0]) || Dev.isIndependentVowel(after[0])) {
+            i = 1
+            while (i < n) {
+                val c = after[i]
+                when {
+                    c == Dev.NUKTA || Dev.isMatra(c) || Dev.isSign(c) || Dev.isVedicMark(c) -> i++
+                    c == Dev.VIRAMA -> { i++; if (i < n && isJoiner(after[i])) i++; if (i < n && Dev.isConsonant(after[i])) i++ else break }
+                    else -> break
+                }
+            }
+            return i
+        }
+        i = if (cp(0) >= 0x10000) 2 else 1
+        while (i < n) {                                   // marks, variation selectors, skin tones, ZWJ sequences
+            val c = cp(i)
+            val len = if (c >= 0x10000) 2 else 1
+            val joinsNext = after[i - 1] == Dev.ZWJ
+            if (isCombiningCp(c) || c == 0xFE0F || c == 0xFE0E || c in 0x1F3FB..0x1F3FF || c == 0x20E3 || after[i] == Dev.ZWJ || joinsNext) i += len else break
+        }
+        return i
+    }
+
     private fun isJoiner(c: Char) = c == Dev.ZWJ || c == Dev.ZWNJ
 
     /** Length of the Devanagari editing unit that ends [s]; see [backspaceLength]. */

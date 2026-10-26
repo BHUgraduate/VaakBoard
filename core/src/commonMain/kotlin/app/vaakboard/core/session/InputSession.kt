@@ -46,12 +46,17 @@ class InputSession(
     private var candidates: List<Candidate> = emptyList()
     private var forcedDefault: Candidate? = null
     private var composingShown = ""
+    /** Text before the word being composed. It cannot change while the word is open, so it is read from the editor once. */
+    private var wordBase: String? = null
+    private var wordCtx: WordContext? = null
     private val english = StringBuilder()
     private var last: CommitRecord? = null
 
     /** Everything typed since the last whitespace, exactly as typed — lets an e-mail or URL be restored to Latin. */
     private val tokenRaw = StringBuilder()
     private var latinRun = false
+
+    private class WordContext(val prev: PrevScript, val englishRun: Boolean, val extracted: ContextExtractor.Extracted)
 
     private data class CommitRecord(
         val roman: String, val committed: String, val trailing: String,
@@ -66,6 +71,7 @@ class InputSession(
         val SCHEMES = setOf("http", "https", "ftp", "file", "mailto")
         const val NEAR_TIE = 0.45
         const val MAX_CANDIDATES = 6
+        val WHITESPACE = Regex("\\s+")
     }
 
     private fun applyPolicy() { user.learningEnabled = policy.learn }
@@ -142,6 +148,29 @@ class InputSession(
         while (i > 0 && !before[i - 1].isWhitespace()) i--
         val n = before.length - i
         if (n > 0) editor.deleteBefore(n)
+    }
+
+    /**
+     * The editor reported a selection change (our own edits report too). Ends the composition only on strong evidence:
+     * a selected range, a host-reported composing region whose end is not the cursor, or — for hosts that never report
+     * a region — surrounding text that no longer ends with what we are composing. A host that merely stays silent about
+     * the composing region must not cut a word in half.
+     */
+    fun onHostSelectionUpdate(selStart: Int, selEnd: Int, hostComposingStart: Int, hostComposingEnd: Int) = safely("selection") {
+        if (!isComposing) return@safely
+        val external = when {
+            selStart != selEnd -> true
+            hostComposingStart >= 0 -> selStart != hostComposingEnd
+            else -> !compositionIntact()
+        }
+        if (external) onExternalCursorMove()
+    }
+
+    /** True while the editor still shows our composing text right before the cursor. Unknown (no text exposed) counts as intact. */
+    fun compositionIntact(): Boolean {
+        if (composingShown.isEmpty()) return true
+        val b = editor.textBefore(composingShown.length)
+        return b.isEmpty() || b == composingShown
     }
 
     /** The user moved the cursor or tapped elsewhere: composition must end where it is. */
@@ -284,13 +313,9 @@ class InputSession(
     }
 
     private fun computeCandidates(r: String): List<Candidate> {
-        val before = beforeComposing()
-        val toks = before.split(Regex("\\s+")).filter { it.isNotEmpty() }
-        fun script(t: String) = if (Dev.containsDevanagari(t)) PrevScript.DEVANAGARI else if (t.any { it.isLetter() }) PrevScript.LATIN else PrevScript.NONE
-        val prev = if (before.isNotEmpty() && !before.last().isWhitespace() || toks.isNotEmpty()) toks.lastOrNull()?.let(::script) ?: PrevScript.NONE else PrevScript.NONE
-        val run = toks.size >= 2 && toks.takeLast(2).all { script(it) == PrevScript.LATIN }
+        val wc = wordContext()
         val style = if (settings.mode == InputMode.HINDI) TranslitStyle.HINDI else TranslitStyle.SANSKRIT
-        val ctx = TranslitContext(style, settings.mixedLanguage, prev, run, forceLatin = false)
+        val ctx = TranslitContext(style, settings.mixedLanguage, wc.prev, wc.englishRun, forceLatin = false)
         val base = engine.candidates(r, ctx, 8)
         if (settings.mode != InputMode.IAST) return base
         val hasIast = r.any { it in "āīūṛṝḷḹṅñṭḍṇśṣṃṁḥ" } || r.contains('̐')
@@ -424,7 +449,7 @@ class InputSession(
         if (settings.predictions && policy.suggest && settings.mode != InputMode.IAST) {
             val lead = ordered.firstOrNull { !it.isLatin }?.text
             if (lead != null) {
-                val ctx = ContextExtractor.fromTextBefore(beforeComposing())
+                val ctx = wordContext().extracted
                 for (p in predictor.predict(PredictionContext(ctx.previousWords, lead, lang()), 8)) add(StripItem(p.text, StripKind.COMPLETION))
             }
         }
@@ -454,9 +479,18 @@ class InputSession(
 
     // ===== plumbing =================================================================================================
 
-    private fun beforeComposing(): String {
+    private fun beforeComposing(): String = wordBase ?: run {
         val b = editor.textBefore(120)
-        return if (composingShown.isNotEmpty() && b.endsWith(composingShown)) b.dropLast(composingShown.length) else b
+        (if (composingShown.isNotEmpty() && b.endsWith(composingShown)) b.dropLast(composingShown.length) else b).also { wordBase = it }
+    }
+
+    private fun wordContext(): WordContext = wordCtx ?: run {
+        val before = beforeComposing()
+        val toks = before.split(WHITESPACE).filter { it.isNotEmpty() }
+        fun script(t: String) = if (Dev.containsDevanagari(t)) PrevScript.DEVANAGARI else if (t.any { it.isLetter() }) PrevScript.LATIN else PrevScript.NONE
+        val prev = toks.lastOrNull()?.let(::script) ?: PrevScript.NONE
+        val run = toks.size >= 2 && toks.takeLast(2).all { script(it) == PrevScript.LATIN }
+        WordContext(prev, run, ContextExtractor.fromTextBefore(before)).also { wordCtx = it }
     }
 
     private fun flushAll() {
@@ -468,6 +502,7 @@ class InputSession(
 
     private fun resetBuffers() {
         roman.clear(); english.clear(); candidates = emptyList(); forcedDefault = null; composingShown = ""
+        wordBase = null; wordCtx = null
     }
 
     /** Runs [block]; on failure commits whatever Roman text is pending, so nothing typed is ever lost. */

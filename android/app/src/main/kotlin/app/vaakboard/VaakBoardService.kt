@@ -63,6 +63,7 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
     private var panel = Panel.NONE
     private var fieldCtx = FieldLayoutContext()
     private var currentInfo: EditorInfo? = null
+    private var lastFieldKind: FieldKind? = null
     private var layoutHeightPx = 0
     private var clipListener: ClipboardManager.OnPrimaryClipChangedListener? = null
     private var pasteFull: String? = null
@@ -92,6 +93,7 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
     }
 
     override fun onCreateInputView(): View {
+        viewWidthDp = 0f                                  // a rotated or resized window re-measures; never reuse the old orientation's width
         keyboard = KeyboardView(this).also { it.listener = this }
         picker = PickerPanel(this).also { it.listener = this; it.visibility = View.GONE }
         feedback = Feedback(keyboard)
@@ -127,16 +129,22 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
         session.fieldKind = kind
         session.incognito = attribute?.let { FieldKindMapper.isIncognito(it.imeOptions) } ?: false
         fieldCtx = FieldLayoutContext(kind, attribute?.let { FieldKindMapper.enterAction(it.imeOptions) } ?: app.vaakboard.core.privacy.EnterAction.RETURN, settings.scholarMode, settings.devanagariHints)
-        // Number and phone fields open on the numbers layer; everything else on letters.
-        layer = if (kind == FieldKind.NUMBER || kind == FieldKind.PHONE) Layer.NUMBERS else defaultLayer()
-        panel = Panel.NONE
-        shift.reset()
+        // The system restarts input in the same field often (WebViews, rotation, password reveal). That must not throw away
+        // the layer, the open panel or the shift state the person just chose.
+        val sameKind = restarting && kind == lastFieldKind
+        if (!sameKind) {
+            layer = if (kind == FieldKind.NUMBER || kind == FieldKind.PHONE) Layer.NUMBERS else defaultLayer()
+            panel = Panel.NONE
+            shift.reset()
+        }
+        lastFieldKind = kind
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         reloadIfChangedElsewhere()
-        store.tipsShown = store.tipsShown + 1
+        if (store.tipsShown < TIPS.size * 3) store.tipsShown = store.tipsShown + 1
+        applyTheme()
         pullCurrentClip()
         refreshLayout()
         ui.postDelayed({ insertPendingVoice() }, 250)         // dictation that finished while the editor was away
@@ -164,19 +172,19 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
 
     override fun onUpdateSelection(oSS: Int, oSE: Int, nSS: Int, nSE: Int, cS: Int, cE: Int) {
         super.onUpdateSelection(oSS, oSE, nSS, nSE, cS, cE)
-        // Our own edits also arrive here. A real external move is: we think we are composing, but the editor says the
-        // composing region is gone or the cursor is not at its end.
-        if (session.isComposing && (cS == -1 || nSS != cE || nSS != nSE)) session.onExternalCursorMove()
+        // Our own edits also arrive here; the session decides whether this one is the person moving the cursor.
+        session.onHostSelectionUpdate(nSS, nSE, cS, cE)
         refreshStrip()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (::keyboard.isInitialized) refreshLayout()
+        if (::keyboard.isInitialized) { applyTheme(); refreshLayout() }     // light/dark and orientation can both change here
     }
 
     override fun onDestroy() {
-        session.flush(); store.saveDictionary(user)
+        ui.removeCallbacksAndMessages(null)
+        session.flush(); store.saveDictionary(user, wait = true)
         removeClipboardListener()
         VoiceBridge.onResult = null
         super.onDestroy()
@@ -273,17 +281,24 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
         feedback.settings = settings
         keyboard.keyPreview = settings.keyPreview
         keyboard.gestureConfig = GestureConfig(longPressMs = settings.longPressMs.toLong())
-        val dark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        keyboard.palette = Themes.resolve(settings.theme, dark)
+        applyTheme()
         session.settings.apply {
             autocorrect = settings.autocorrect; predictions = settings.predictions; mixedLanguage = settings.mixedLanguage
             smartDanda = settings.smartDanda; devanagariDigits = settings.devanagariDigits
         }
         session.autoCapitalize = settings.autoCapitalize
         fieldCtx = fieldCtx.copy(scholar = settings.scholarMode, devanagariHints = settings.devanagariHints)
-        root.setBackgroundColor(keyboard.palette.background)
-        styleNavigationBar()
         clipboard.enabled = settings.clipboardHistory; clipboard.ttlMs = settings.clipboardMinutes * 60_000L
+    }
+
+    /** Follows the system light/dark setting live when the theme is "system". */
+    private fun applyTheme() {
+        if (!::keyboard.isInitialized) return
+        val dark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        val palette = Themes.resolve(settings.theme, dark)
+        if (palette !== keyboard.palette) keyboard.palette = palette
+        root.setBackgroundColor(palette.background)
+        styleNavigationBar()
     }
 
     private fun refreshLayout() {
