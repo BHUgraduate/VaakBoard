@@ -59,15 +59,17 @@ object UnicodeText {
     /**
      * How many UTF-16 units one Backspace removes from the end of [before].
      * - Emoji (surrogate pairs, ZWJ sequences, skin tones, flags, variation selectors) go as a whole.
-     * - Devanagari deletes one code point (matra, virama, …) — matching platform keyboards, so a
-     *   user can fix just a vowel sign without retyping the consonant.
+     * - Devanagari deletes one *editing unit*: a vowel sign, anusvara, candrabindu or visarga alone (so a user can fix
+     *   just the matra), but a consonant together with the virama (and any ZWJ/ZWNJ) that joined it to the letter before,
+     *   and a nukta together with its base. Backspace therefore never leaves a dangling virama or a bare nukta:
+     *   क्ष → क, शान्तिः → शान्ति → शान्त → शान → शा → श.
      * - Latin with combining diacritics deletes the base letter together with its marks.
      */
     fun backspaceLength(before: CharSequence): Int {
         if (before.isEmpty()) return 0
         var end = before.length
         val last = before[end - 1]
-        if (Dev.isDevanagari(last) || last == Dev.ZWJ || last == Dev.ZWNJ) return 1
+        if (Dev.isDevanagari(last) || last == Dev.ZWJ || last == Dev.ZWNJ) return devanagariUnit(before)
         var start = end
         // Walk back over one emoji/grapheme-like unit.
         while (start > 0) {
@@ -86,6 +88,23 @@ object UnicodeText {
             break
         }
         return end - start
+    }
+
+    private fun isJoiner(c: Char) = c == Dev.ZWJ || c == Dev.ZWNJ
+
+    /** Length of the Devanagari editing unit that ends [s]; see [backspaceLength]. */
+    private fun devanagariUnit(s: CharSequence): Int {
+        var i = s.length
+        var c = s[i - 1]
+        // a joiner on its own (or after a virama) belongs to the letter it modifies
+        if (isJoiner(c) && !(i >= 2 && s[i - 2] == Dev.VIRAMA)) return 1
+        if (c == Dev.NUKTA && i >= 2 && Dev.isConsonant(s[i - 2])) { i -= 1; c = s[i - 1] }     // consonant + nukta is one letter
+        else if (!Dev.isConsonant(c)) return 1                       // matra, sign, virama, vowel, digit, danda: one code point
+        i -= 1                                                       // the consonant itself
+        var j = i                                                    // …plus the virama (and joiner) that fused it to the previous letter
+        if (j >= 1 && isJoiner(s[j - 1])) j -= 1
+        if (j >= 2 && s[j - 1] == Dev.VIRAMA && (Dev.isConsonant(s[j - 2]) || s[j - 2] == Dev.NUKTA)) i = j - 1
+        return s.length - i
     }
 
     private fun regionalRun(s: CharSequence, endExclusive: Int): Int {

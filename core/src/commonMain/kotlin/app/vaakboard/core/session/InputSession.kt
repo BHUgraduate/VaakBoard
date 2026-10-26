@@ -122,11 +122,15 @@ class InputSession(
                 english.setLength(english.length - 1)
                 if (english.isEmpty()) clearComposing() else { composingShown = english.toString(); editor.setComposing(composingShown) }
             }
-            else -> if (!revertLastCommit()) {
-                val n = UnicodeText.backspaceLength(editor.textBefore(16)).coerceAtLeast(1)
-                editor.deleteBefore(n); last = null; tokenRaw.clear()
-            }
+            else -> if (!revertLastCommit()) deleteBackward()
         }
+    }
+
+    /** One logical unit back (see [UnicodeText.backspaceLength]); if the host exposes no text, let it delete by its own rules. */
+    private fun deleteBackward() {
+        val before = editor.textBefore(16)
+        if (before.isEmpty()) editor.deleteBackwardKey() else editor.deleteBefore(UnicodeText.backspaceLength(before).coerceAtLeast(1))
+        last = null; tokenRaw.clear()
     }
 
     /** Delete back to the start of the previous word (swipe-left-on-delete gesture). */

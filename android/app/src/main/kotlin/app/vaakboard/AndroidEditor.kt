@@ -23,6 +23,11 @@ class AndroidEditor(
     override fun commit(text: String) { connection()?.commitText(text, 1) }
     override fun finishComposing() { connection()?.finishComposingText() }
     override fun deleteBefore(n: Int) { connection()?.deleteSurroundingText(n, 0) }
+    override fun deleteBackwardKey() {
+        val ic = connection() ?: return
+        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
+        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
+    }
     override fun deleteSelection() { connection()?.commitText("", 1) }
     override fun selectRange(start: Int, end: Int) { connection()?.setSelection(start, end) }
 
