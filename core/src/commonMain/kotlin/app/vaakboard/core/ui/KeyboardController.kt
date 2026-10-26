@@ -91,7 +91,7 @@ class KeyboardController(
     init {
         val engine = TransliterationEngine(user = user)
         val gateway = if (compatibleEditor) CompatEditor(editor) else editor
-        session = InputSession(gateway, engine, PredictionEngine.bundled(user), AutoCorrector(user = user), user, initialSettings.toSession(SessionSettings()))
+        session = InputSession(gateway, engine, PredictionEngine.bundled(user), AutoCorrector(user = user), user, initialSettings.toSession(SessionSettings())).also { it.learnFromTyping = initialSettings.learnFromTyping }
         session.autoCapitalize = initialSettings.autoCapitalize
         layer = defaultLayer()
     }

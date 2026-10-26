@@ -17,7 +17,6 @@ data class KeyboardSettings(
     val numberRow: Boolean = false,
     val largeKeys: Boolean = false,
     val handMode: HandMode = HandMode.BOTH,
-    val reduceMotion: Boolean = false,
     val keyPreview: Boolean = true,
     // Typing
     val autocorrect: CorrectionLevel = CorrectionLevel.NORMAL,
@@ -54,7 +53,7 @@ data class KeyboardSettings(
     /** Flat string map for any key-value store (SharedPreferences, UserDefaults). Unknown keys are ignored on load. */
     fun toMap(): Map<String, String> = linkedMapOf(
         "theme" to theme.name, "keyHeight" to keyHeight.toString(), "numberRow" to numberRow.toString(),
-        "largeKeys" to largeKeys.toString(), "handMode" to handMode.name, "reduceMotion" to reduceMotion.toString(),
+        "largeKeys" to largeKeys.toString(), "handMode" to handMode.name,
         "keyPreview" to keyPreview.toString(), "autocorrect" to autocorrect.name, "predictions" to predictions.toString(),
         "mixedLanguage" to mixedLanguage.toString(), "smartDanda" to smartDanda.toString(),
         "devanagariDigits" to devanagariDigits.toString(), "autoCapitalize" to autoCapitalize.toString(),
@@ -80,7 +79,6 @@ data class KeyboardSettings(
                 numberRow = get("numberRow", d.numberRow) { it.toBooleanStrict() },
                 largeKeys = get("largeKeys", d.largeKeys) { it.toBooleanStrict() },
                 handMode = get("handMode", d.handMode) { HandMode.valueOf(it) },
-                reduceMotion = get("reduceMotion", d.reduceMotion) { it.toBooleanStrict() },
                 keyPreview = get("keyPreview", d.keyPreview) { it.toBooleanStrict() },
                 autocorrect = get("autocorrect", d.autocorrect) { CorrectionLevel.valueOf(it) },
                 predictions = get("predictions", d.predictions) { it.toBooleanStrict() },
@@ -124,7 +122,6 @@ object SettingsSchema {
         SettingItem("Appearance", "handMode", "One-handed mode", "Shift the keyboard toward one side (phones)", SettingKind.CHOICE, HandMode.entries.map { it.name }),
         SettingItem("Appearance", "keyPreview", "Key magnifier", "Show a larger preview of the key under your thumb", SettingKind.TOGGLE),
         SettingItem("Appearance", "devanagariHints", "Devanagari hints on keys", "Show the Devanagari letter a key types, in small print", SettingKind.TOGGLE),
-        SettingItem("Appearance", "reduceMotion", "Reduce motion", "Turn off key and panel animations", SettingKind.TOGGLE),
         SettingItem("Typing", "autocorrect", "Autocorrect", "Off, conservative, or normal. Sanskrit words are protected in every mode", SettingKind.CHOICE, CorrectionLevel.entries.map { it.name }),
         SettingItem("Typing", "predictions", "Suggestions", "Next-word and completion suggestions", SettingKind.TOGGLE),
         SettingItem("Typing", "mixedLanguage", "Mixed Hindi–English", "Keep English words in English while you type Hindi", SettingKind.TOGGLE),
@@ -134,7 +131,7 @@ object SettingsSchema {
         SettingItem("Typing", "spaceCursorSwipe", "Space-bar cursor", "Slide on the space bar to move the cursor", SettingKind.TOGGLE),
         SettingItem("Typing", "longPressMs", "Long-press delay", "How long to hold a key for alternates (ms)", SettingKind.SLIDER, min = 200f, max = 800f),
         SettingItem("Typing", "compatibilityMode", "Compatibility mode", "Turn on if Hindi typing flickers or jumps in a particular app", SettingKind.TOGGLE),
-        SettingItem("Languages", "defaultMode", "Start in", "The mode the keyboard opens in", SettingKind.CHOICE, InputMode.entries.map { it.name }),
+        SettingItem("Languages", "defaultMode", "Start in", "The mode the keyboard starts in (it then remembers the last mode you used)", SettingKind.CHOICE, InputMode.entries.map { it.name }),
         SettingItem("Languages", "enabledModes", "Modes in the switcher", "Hindi, Sanskrit, English, IAST, Devanagari (InScript)", SettingKind.CHOICE, InputMode.entries.map { it.name }),
         SettingItem("Languages", "scholarMode", "Scholar mode", "IAST letters, Vedic marks and scholarly symbols one tap away", SettingKind.TOGGLE),
         SettingItem("Haptics & Sound", "haptics", "Haptic feedback", "Subtle by default", SettingKind.CHOICE, HapticStrength.entries.map { it.name }),

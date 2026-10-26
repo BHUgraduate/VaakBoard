@@ -38,6 +38,9 @@ class InputSession(
     var incognito: Boolean = false
         set(v) { field = v; applyPolicy() }
     var autoCapitalize: Boolean = true
+    /** The person's "Learn from my typing" switch; the field policy can only restrict it further. */
+    var learnFromTyping: Boolean = true
+        set(v) { field = v; applyPolicy() }
 
     private val policy: FieldPolicy get() = FieldPolicy.of(fieldKind, incognito)
     private val direct: Boolean get() = !policy.transliterate
@@ -74,7 +77,9 @@ class InputSession(
         val WHITESPACE = Regex("\\s+")
     }
 
-    private fun applyPolicy() { user.learningEnabled = policy.learn }
+    private val learning: Boolean get() = policy.learn && learnFromTyping
+
+    private fun applyPolicy() { user.learningEnabled = learning }
 
     /** True while a Roman word is being composed (the shell uses it to tell its own edits from the user moving the cursor). */
     val isComposing: Boolean get() = roman.isNotEmpty() || english.isNotEmpty()
@@ -204,13 +209,13 @@ class InputSession(
             else if (top?.isLatin == true && item.kind == StripKind.CANDIDATE) user.recordLanguageChoice(r, false)
             val alts = candidates
             val prevWord = previousWord(beforeComposing())
-            if (policy.learn) user.recordHistory(item.text, r)
+            if (learning) user.recordHistory(item.text, r)
             editor.commit(item.text + space)
             if (item.kind != StripKind.LATIN) learnSequence(item.text, prevWord)
             last = CommitRecord(r, item.text, space, null, item.kind == StripKind.LATIN, alts)
             resetBuffers()
         } else if (english.isNotEmpty()) {
-            if (policy.learn) user.recordHistory(item.text, english.toString())
+            if (learning) user.recordHistory(item.text, english.toString())
             editor.commit(item.text + space); resetBuffers(); last = null
         } else {
             val ctx = ContextExtractor.fromTextBefore(editor.textBefore(120))
@@ -344,7 +349,7 @@ class InputSession(
         val alts = candidates
         val nearTie = !chosen.isLatin && alts.any { it.isLatin && it.score > -1.0 && it.score >= chosen.score - NEAR_TIE }
         val prevWord = previousWord(beforeComposing())
-        if (policy.learn && user.shortcutFor(r) == null) user.recordHistory(if (chosen.isLatin) r else text, r)
+        if (learning && user.shortcutFor(r) == null) user.recordHistory(if (chosen.isLatin) r else text, r)
         val flipPrev = chosen.isLatin && user.shortcutFor(r) == null && isUnambiguouslyEnglish(alts) && canFlipPrevious()
         if (flipPrev) {
             val prev = last!!
@@ -371,7 +376,7 @@ class InputSession(
     private fun previousWord(textBefore: String): String? = ContextExtractor.fromTextBefore(textBefore + " ").previousWords.lastOrNull()
 
     private fun learnSequence(word: String, prev: String?) {
-        if (!policy.learn || word.any { !Dev.isDevanagari(it) }) return
+        if (!learning || word.any { !Dev.isDevanagari(it) }) return
         user.learnWord(word)
         if (prev != null) user.learnPair(prev, word)
     }
@@ -425,7 +430,7 @@ class InputSession(
             corrector.level = settings.autocorrect
             corrector.correctEnglish(w)?.let { from = w; text = it.replacement }
         }
-        if (policy.learn && from == null) user.recordHistory(text, w)
+        if (learning && from == null) user.recordHistory(text, w)
         editor.commit(text + trailing)
         last = CommitRecord(w, text, trailing, from, true, emptyList())
         resetBuffers()

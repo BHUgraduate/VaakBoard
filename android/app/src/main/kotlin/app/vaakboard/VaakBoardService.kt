@@ -93,7 +93,7 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
         session = InputSession(
             gateway, engine, predictor, AutoCorrector(user = user), user,
             settings.toSession(SessionSettings()), diagnostics,
-        ).also { it.autoCapitalize = settings.autoCapitalize }
+        ).also { it.autoCapitalize = settings.autoCapitalize; it.learnFromTyping = settings.learnFromTyping }
     }
 
     private var warmPredictor: PredictionEngine? = null
@@ -306,6 +306,7 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
             smartDanda = settings.smartDanda; devanagariDigits = settings.devanagariDigits
         }
         session.autoCapitalize = settings.autoCapitalize
+        session.learnFromTyping = settings.learnFromTyping
         fieldCtx = fieldCtx.copy(scholar = settings.scholarMode, devanagariHints = settings.devanagariHints)
         clipboard.enabled = settings.clipboardHistory; clipboard.ttlMs = settings.clipboardMinutes * 60_000L
     }
