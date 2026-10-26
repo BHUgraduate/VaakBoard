@@ -1,5 +1,6 @@
 package app.vaakboard.core.predict
 
+import app.vaakboard.core.lexicon.LexEntry
 import app.vaakboard.core.lexicon.Lexicon
 import app.vaakboard.core.lexicon.Lexicons
 import app.vaakboard.core.personal.UserDictionary
@@ -111,25 +112,48 @@ class PhraseSource(private val phrases: List<List<String>> = defaultPhrases()) :
     }
 }
 
-/** Case/verb-aware continuation: ranks lexicon words by how plausible their class is after the previous word. */
+/**
+ * Case/verb-aware continuation: ranks lexicon words by how plausible their grammatical class is after the previous word.
+ * Candidates come from indexes (a prefix range, or the most frequent words of each class), never from a scan of the whole
+ * lexicon, so the cost does not grow with the dictionary.
+ */
 class GrammarSource(private val lexicons: Lexicons) : CandidateSource {
     override val id = "grammar"
+    private val lex get() = lexicons.sanskrit
+    private val classCache = HashMap<LexEntry, Map<GClass, Double>>()
+
+    private fun classesOf(e: LexEntry): Map<GClass, Double> =
+        classCache.getOrPut(e) { Morphology.fromTags(e.tags).ifEmpty { Morphology.classify(e.word) } }
+
+    /** The most frequent words of each class — the candidates when there is no prefix to narrow by. */
+    private val topByClass: Map<GClass, List<LexEntry>> by lazy {
+        val m = HashMap<GClass, MutableList<LexEntry>>()
+        for (e in lex.entries().sortedByDescending { it.freq }) for (c in classesOf(e).keys) {
+            val l = m.getOrPut(c) { ArrayList() }
+            if (l.size < PER_CLASS) l += e
+        }
+        m
+    }
+
     override fun suggest(ctx: PredictionContext, limit: Int): List<Hit> {
         if (ctx.language != PredictLang.SANSKRIT) return emptyList()
         val prev = ctx.previousWords.lastOrNull()
         val dist = Morphology.nextClass(prev?.let { Morphology.classify(it, lexicons.sanskrit) })
-        val lex = lexicons.sanskrit
+        val pool: Collection<LexEntry> =
+            if (ctx.prefix.isNotEmpty()) lex.completions(ctx.prefix, PREFIX_POOL)
+            else dist.entries.filter { it.value >= 0.05 }.flatMapTo(LinkedHashSet()) { topByClass[it.key].orEmpty() }
         val out = ArrayList<Hit>()
-        for (e in lex.entries()) {
-            if (!e.word.startsWith(ctx.prefix) || e.word == prev) continue
-            val classes = Morphology.fromTags(e.tags).ifEmpty { Morphology.classify(e.word) }
+        for (e in pool) {
+            if (e.word == prev || !e.word.startsWith(ctx.prefix)) continue
             var p = 0.0
-            for ((c, w) in classes) p += w * (dist[c] ?: 0.0)
+            for ((c, w) in classesOf(e)) p += w * (dist[c] ?: 0.0)
             if ("cmp" in e.tags) p *= 0.3
             if (p > 0) out += Hit(e.word, (p * (0.35 + 0.65 * lex.weight(e))).coerceAtMost(1.0), id)
         }
         return out.sortedByDescending { it.score }.take(limit)
     }
+
+    private companion object { const val PER_CLASS = 40; const val PREFIX_POOL = 120 }
 }
 
 class LexiconSource(private val lexicons: Lexicons) : CandidateSource {

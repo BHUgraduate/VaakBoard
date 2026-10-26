@@ -1,0 +1,14 @@
+# Lexicon manifest. group<TAB>file. Files of the same group are merged; the higher frequency wins when a word appears twice.
+# Groups: hindi (common + inflected Hindi), sanskrit (Sanskrit incl. generated forms and technical vocabulary), names (persons, places), english.
+# Generated files (*_forms.tsv) come from data/src via tools/build_lexicons.py.
+hindi	hindi.tsv
+hindi	hindi_more.tsv
+hindi	hindi_verbs.tsv
+hindi	hindi_common2.tsv
+hindi	hindi_forms.tsv
+sanskrit	sanskrit.tsv
+sanskrit	sanskrit_forms.tsv
+sanskrit	technical.tsv
+names	names.tsv
+names	names_more.tsv
+english	english.tsv

@@ -48,7 +48,7 @@ class RomanToDevanagari(private val style: TranslitStyle, private val hindiHeuri
         var units = tokenize(word, iast)
         if (!strict) units = applyRetroflexHarmony(units)
         if (style == TranslitStyle.HINDI && hindiHeuristics && !iast) units = applyHindiHeuristics(units)
-        return build(applyNasalRules(applyVocalicR(units, strict), iast), iast)
+        return build(applyNasalRules(applyVocalicR(units, iast), iast), iast)
     }
 
     // ---- preprocessing --------------------------------------------------------------------------------
@@ -116,10 +116,10 @@ class RomanToDevanagari(private val style: TranslitStyle, private val hindiHeuri
      * consonants cannot be a consonant (no Sanskrit syllable is built that way), so it is the vowel ṛ (Sanskrit style only).
      * In both styles the common spelling "ri" is ṛ when a consonant stands on each side (kripa, krishna, prakriti, drishti)
      * unless it is one of the prefixes tri- / pri- / shri- or is followed by "y" (kriya, priya): those are r + i.
-     * Words with an explicit IAST letter (ā ṭ ś …) are never reinterpreted.
+     * Words containing any IAST letter (ā ṭ ś ṃ ḥ …) are never reinterpreted: their writer marks ṛ explicitly.
      */
-    private fun applyVocalicR(units: List<Unit>, strict: Boolean): List<Unit> {
-        if (strict) return units
+    private fun applyVocalicR(units: List<Unit>, iast: Boolean): List<Unit> {
+        if (iast) return units          // anyone typing IAST marks (ṃ ḥ ā …) writes ṛ explicitly, so a plain r is a consonant
         val sanskrit = style == TranslitStyle.SANSKRIT
         val out = ArrayList<Unit>(units.size + 1)
         var idx = 0
@@ -127,7 +127,7 @@ class RomanToDevanagari(private val style: TranslitStyle, private val hindiHeuri
             val u = units[idx]
             val prev = units.getOrNull(idx - 1); val next = units.getOrNull(idx + 1); val after = units.getOrNull(idx + 2)
             when {
-                sanskrit && u is Unit.Cons && u.roman == "r" && prev is Unit.Cons && next is Unit.Cons && prev.roman != "r" -> { out += Unit.Vow(VowelId.RI); idx++ }
+                sanskrit && u is Unit.Cons && u.roman == "r" && prev is Unit.Cons && next is Unit.Cons && prev.roman != "r" && next.roman != "y" -> { out += Unit.Vow(VowelId.RI); idx++ }
                 // "ri" between a consonant and another consonant is ṛ (kṛṣṇa, prakṛti, dṛṣṭi, sṛṣṭi) — except the prefixes
                 // tri-/pri-/śri- and "-riy-" (kriyā, priya), which really are r + i.
                 u is Unit.Cons && u.roman == "r" && prev is Unit.Cons && next is Unit.Vow && next.id == VowelId.I &&

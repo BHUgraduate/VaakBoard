@@ -84,8 +84,13 @@ class Lexicon(val name: String, entries: List<LexEntry>, indexRoman: Boolean = t
         return found.sortedByDescending { it.freq }.take(limit)
     }
 
-    fun withTag(tag: String, limit: Int = 50): List<LexEntry> =
-        all.asSequence().filter { tag in it.tags }.sortedByDescending { it.freq }.take(limit).toList()
+    private val byTag = HashMap<String, List<LexEntry>>()
+
+    /** Entries carrying [tag], most frequent first. The (sorted) list per tag is built once, not on every call. */
+    fun withTag(tag: String, limit: Int = 50): List<LexEntry> {
+        val all = byTag.getOrPut(tag) { this.all.filter { tag in it.tags }.sortedByDescending { it.freq } }
+        return if (all.size <= limit) all else all.subList(0, limit)
+    }
 
     companion object {
         fun deleteVariants(key: String): List<String> {
