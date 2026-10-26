@@ -5,7 +5,7 @@
 fighting the keyboard. Nothing you type ever leaves your device.
 
 > **Status: v0.1 — a tested engine and a complete-but-never-run Android shell.**
-> The typing engine (`core/`) is finished, has 157 automated tests, and was exercised keystroke-by-keystroke on realistic text.
+> The typing engine (`core/`) is finished, has 249 automated tests, and was exercised keystroke-by-keystroke on realistic text.
 > The Android app (`android/`) is written and type-checks against the Android 15 API, but **has not been built into an APK or run on a
 > device or emulator** — the environment it was written in cannot reach Google's Android SDK. There is no iOS app in this branch (see below). Read
 > [What is and isn't verified](#what-is-and-isnt-verified) before trusting any claim in this file.
@@ -31,7 +31,7 @@ fighting the keyboard. Nothing you type ever leaves your device.
 ## Repository layout
 
 ```
-core/       Kotlin Multiplatform (JVM + Apple targets). All typing intelligence. No Android imports. 175 tests. This is the product.
+core/       Kotlin Multiplatform (JVM + Apple targets). All typing intelligence. No Android imports. 249 tests. This is the product.
 android/    Thin Android IME shell: InputMethodService, canvas keyboard view, panels, settings/onboarding.
 docs/       Architecture, transliteration & Unicode decisions, privacy, dictionaries, testing, roadmap.
 tools/      gen_hindi_verbs.py — generates the Hindi verb-inflection lexicon.
@@ -55,7 +55,7 @@ problems the first time it runs (resource linking and manifest merging are the p
 
 ## What is and isn't verified
 
-Verified by automated tests on the JVM (`gradle :core:test`, 140 tests):
+Verified by automated tests on the JVM (`gradle :core:jvmTest`, 249 tests):
 
 * ≈1,500 generated consonant×vowel and consonant×consonant transliteration cases against an independent oracle; 49 hand-written
   everyday spellings plus the Hindi/Sanskrit headword suites; every bundled word round-trips Devanagari→IAST→Devanagari; spelling variants converge on one key.
@@ -98,6 +98,8 @@ the voice hand-off. [docs/TESTING.md](docs/TESTING.md) contains the compatibilit
 * [docs/TRANSLITERATION.md](docs/TRANSLITERATION.md) — the rules, the decisions behind them, Unicode behaviour
 * [docs/PRIVACY.md](docs/PRIVACY.md) — threat model and exactly what is stored
 * [docs/DICTIONARIES.md](docs/DICTIONARIES.md) — data sources, licences, formats, how to extend
+* [docs/AUDIT.md](docs/AUDIT.md) — production audit: every defect found, how it was fixed, what is left
+* [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) — per-field behaviour and the manual host-app matrix
 * [docs/TESTING.md](docs/TESTING.md) — what the tests cover, performance, manual compatibility matrix
 * [docs/ROADMAP.md](docs/ROADMAP.md) — what is next, in priority order
 
