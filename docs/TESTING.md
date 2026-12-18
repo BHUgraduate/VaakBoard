@@ -1,7 +1,7 @@
 # Testing
 
 ```bash
-gradle :core:test          # 249 tests, ≈40 s
+gradle :core:jvmTest       # 257 tests
 ```
 
 ## What the automated suites cover (all in `core/src/test`)
@@ -25,6 +25,18 @@ output and decide whether it is better before updating the expectation.
 * suggestion strip: p50 0.1 ms, p99 4 ms
 * cold load of all dictionaries: ≈0.2–0.5 s (English list skips the Roman index; it was 0.47 s before)
 Phone numbers will differ (ART, slower cores). Measure on a low-end device before release; the engine is single-threaded and allocation-light in the hot path.
+
+## Building on a workstation without Android Studio (verified Dec 2026, Windows 11, 8 GB RAM)
+JDK 21 (Temurin), Gradle 8.14.3 and the Android command-line tools (`platforms;android-35`, `build-tools;35.0.0`) are enough.
+Put `sdk.dir=…` in `android/local.properties` (git-ignored). On an 8 GB machine run one Gradle build at a time with
+`--no-daemon -Dorg.gradle.jvmargs=-Xmx1536m`; two concurrent daemons ran the machine out of memory.
+
+| check | result (this wave) |
+|---|---|
+| `gradle :core:jvmTest` | 266 tests, 0 failures (second wave; 257 in the first) (incl. `PerformanceTest` budgets on a quiet machine; it fails if the machine is saturated) |
+| `gradle :app:assembleDebug` | builds, 0 compiler warnings, 1.7 MB |
+| `gradle :app:assembleRelease` (R8 + resource shrinking) | builds; all lexicon/corpus files present in the APK |
+| Emulator (Android 14, Pixel 6, software GPU) | IME enabled/selected; typing by key taps in the app's field and in Contacts (name, phone, e-mail); pills; Sanskrit/IAST; sandhi pick; cold start with immediate typing — no ANR; dictionaries load in 13.8 s there |
 
 ## Android shell: what is checked
 The module is type-checked by compiling its sources against `org.robolectric:android-all` (Android 15) with stubs for `ExploreByTouchHelper`,

@@ -49,9 +49,11 @@ class Ranker(private val weights: Map<String, Double>) {
 }
 
 class PredictionEngine(
-    sourceProvider: Lazy<List<CandidateSource>>,
+    private val sourceProvider: Lazy<List<CandidateSource>>,
     private val ranker: Ranker = Ranker.DEFAULT,
     private val englishProvider: Lazy<Lexicon?> = lazyOf(null),
+    /** Whether the data the sources index is loaded; see [nonBlocking]. */
+    private val dataReady: () -> Boolean = { true },
 ) {
     constructor(sources: List<CandidateSource>, ranker: Ranker = Ranker.DEFAULT, english: Lexicon? = null) :
         this(lazyOf(sources), ranker, lazyOf(english))
@@ -59,16 +61,25 @@ class PredictionEngine(
     private val sources by sourceProvider
     private val english by englishProvider
 
+    /**
+     * On the keyboard's main thread: while the models or dictionaries are still loading in the background, predict nothing
+     * rather than wait (or build lasting indexes from a half-loaded dictionary). Suggestions appear as soon as loading ends.
+     */
+    @kotlin.concurrent.Volatile var nonBlocking: Boolean = false
+
+    private val usable: Boolean get() = !nonBlocking || (sourceProvider.isInitialized() && englishProvider.isInitialized() && dataReady())
+
     /** Builds the models now (reads the corpora). Call from a background thread at start-up. */
     fun preload() { sources; english }
 
     fun englishCompletions(prefix: String, limit: Int): List<String> =
-        english?.completions(prefix.lowercase(), limit)?.map { e ->
+        if (!usable) emptyList() else english?.completions(prefix.lowercase(), limit)?.map { e ->
             if (prefix.firstOrNull()?.isUpperCase() == true) e.word.replaceFirstChar { it.uppercase() } else e.word
         } ?: emptyList()
 
     /** Never throws: a failing source is skipped so a bug in one model cannot take typing down. */
     fun predict(ctx: PredictionContext, limit: Int = 5): List<Suggestion> {
+        if (!usable) return emptyList()
         val hits = ArrayList<Hit>()
         for (s in sources) try { hits += s.suggest(ctx, limit * 3) } catch (_: Exception) { }
         return ranker.rank(hits.filter { it.word.isNotEmpty() && it.word != ctx.prefix }, limit)
@@ -85,7 +96,8 @@ class PredictionEngine(
                 if (user != null) list.add(0, UserSource(user))
                 list.toList()
             }
-            return PredictionEngine(sources, Ranker.DEFAULT, lazy { lexicons.english })
+            // the English provider must not capture the placeholder a non-blocking read returns: wait for the real group
+            return PredictionEngine(sources, Ranker.DEFAULT, lazy { lexicons.preloadJobs()[3](); lexicons.english }, dataReady = { lexicons.ready })
         }
     }
 }

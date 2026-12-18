@@ -32,7 +32,8 @@ and talks to the host app's text field.
 | `gesture` | per-finger touch state machine, shift state | `KeyGestureController`, `ShiftState` |
 | `symbols` | emoji, scholarly symbol sets, clipboard history, voice planning | `SymbolSets`, `ClipboardHistory`, `VoicePlanner` |
 | `privacy` | field policy, Android `inputType` mapping, counters-only diagnostics | `FieldPolicy`, `FieldKindMapper`, `Diagnostics` |
-| `settings`, `theme` | settings model + schema that generates the settings screen; palettes + WCAG contrast | `KeyboardSettings`, `SettingsSchema`, `Themes` |
+| `settings`, `theme` | settings model + schema that generates the settings screen; palettes (Ivory/Umber design system) + WCAG contrast | `KeyboardSettings`, `SettingsSchema`, `Themes` |
+| `preview` | the companion app's live preview: replays text through a real `InputSession` on a `BufferEditor`, explains each word | `TypingPreview`, `WordExplanation` |
 
 ## How a word is typed
 
@@ -46,6 +47,19 @@ and talks to the host app's text field.
 5. The suggestion strip shows candidates (while composing) or predictions (between words).
 
 If anything throws, the Roman text typed so far is committed unchanged. The host app never sees an exception.
+
+## Explanations come from the conversion itself
+
+`RomanToDevanagari.explain(word)` returns the word as syllables with the typed letters behind each (`ste → स्ते`), computed by the *same*
+tokenizer, spelling rules and assembler as `convertWord` — `convertWord` is literally the joined explanation. Each internal unit carries its
+source text through every rule (vocalic ṛ, retroflex harmony, Hindi schwa/nasal rules, anusvara), so the explanation can never drift from
+the behaviour. `TypingPreview` adds whether the dictionary overrode the rule reading or the word was kept in English.
+
+## Companion app
+
+`SettingsActivity` is one activity with a small page stack (home + 10 section pages) built from framework views and the `Ui` helper
+(design tokens from `core/theme`). Setting rows are generated from `SettingsSchema`; statuses (keyboard enabled/selected, permissions,
+backup flag, speech languages) are read from the system when shown. The live preview renders on a single worker thread, newest result wins.
 
 ## Plugging in a better model
 

@@ -4,11 +4,10 @@
 `saṃskṛtam`, `shaanti`, `jnanam` — and get correct Devanagari. Switch to IAST for scholarly text. Mix in English without
 fighting the keyboard. Nothing you type ever leaves your device.
 
-> **Status: v0.1 — a tested engine and a complete-but-never-run Android shell.**
-> The typing engine (`core/`) is finished, has 249 automated tests, and was exercised keystroke-by-keystroke on realistic text.
-> The Android app (`android/`) is written and type-checks against the Android 15 API, but **has not been built into an APK or run on a
-> device or emulator** — the environment it was written in cannot reach Google's Android SDK. There is no iOS app in this branch (see below). Read
-> [What is and isn't verified](#what-is-and-isnt-verified) before trusting any claim in this file.
+> **Status: v0.3 — tested engine, Android app run on an emulator, not yet on a physical phone.**
+> The engine (`core/`) has 266 automated tests. The app builds (debug and R8 release) and was exercised on an Android 14 emulator by
+> tapping real keys in real text fields (see `docs/PRODUCT_AUDIT.md` §6–7 and `docs/COMPATIBILITY.md`). Third-party chat and browser
+> apps, TalkBack and real-device performance are still to be verified on a phone.
 
 ## What it does
 
@@ -16,6 +15,7 @@ fighting the keyboard. Nothing you type ever leaves your device.
 |---|---|
 | **Latin → Devanagari** | Lenient: `shanti`, `shaanti`, `śānti`, `shānti` all give शान्ति/शांति. No scheme to memorise. |
 | **Hindi / Hinglish aware** | Schwa deletion in verbs (`karna`→करना, `lagta`→लगता), nasal endings (`hain`→हैं, `doston`→दोस्तों), final-ā (`mera`→मेरा). |
+| **Sandhi** | In Sanskrit mode the joined form of the last two words is offered as you type (`namah te` → नमस्ते, `rama ishvara` → रामेश्वर); vowel, visarga and common consonant sandhi. |
 | **Sanskrit** | Strict mode: virama on final consonants, visarga (`ramah`→रामः), ṛ between consonants (`krta`→कृत), anusvara before sibilants, `jñ`, `kṣ`, conjuncts. |
 | **IAST** | First-class: every IAST letter on its own layer *and* long-press on the Latin keys; an IAST **output** mode (`samskrtam`→saṃskṛtam). |
 | **Five input modes** | Hindi · Sanskrit · English · IAST · Devanagari (standard InScript). One tap or swipe on the language key to switch. |
@@ -26,7 +26,8 @@ fighting the keyboard. Nothing you type ever leaves your device.
 | **Layers & panels** | Letters, numbers, symbols, IAST, InScript · emoji (≈210), ≈390 scholarly symbols in 9 categories (Indic & Vedic marks, IAST/ISO letters, punctuation, currency, math, arrows, Greek, IPA, sub/superscripts), clipboard history with Select all / Cut / Copy / Paste and a one-tap paste chip. |
 | **Phone → tablet** | Adaptive geometry: one-handed, key-width caps and centring on tablets, optional split on landscape tablets, font-scale aware. |
 | **Voice** | Hands off to the device's speech recogniser; the result is held until the text field is back, then inserted. Honest about Sanskrit: if the device has no Sanskrit recogniser it says so, dictates in Hindi, and snaps unknown words to known Sanskrit ones. |
-| **Privacy** | No INTERNET permission. Password/e-mail/URL/number fields get a plain keyboard with no learning. No backups. See [docs/PRIVACY.md](docs/PRIVACY.md). |
+| **Companion app** | Set-up with live status (enabled / selected), a live preview that runs the real engine before you enable anything — language pills, output, and chips explaining each syllable (`ste → स्ते`) — plus pages for languages, look & feel, typing, dictionary & shortcuts, voice, clipboard, a privacy dashboard that reads the app's permissions live, accessibility and help. |
+| **Privacy** | No INTERNET permission. Password/e-mail/URL/number fields get a plain keyboard with no learning. No backups. See [docs/PRIVACY_AND_SECURITY.md](docs/PRIVACY_AND_SECURITY.md). |
 
 ## Repository layout
 
@@ -96,11 +97,16 @@ the voice hand-off. [docs/TESTING.md](docs/TESTING.md) contains the compatibilit
 
 * [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — modules, data flow, how to plug in a better model
 * [docs/TRANSLITERATION.md](docs/TRANSLITERATION.md) — the rules, the decisions behind them, Unicode behaviour
-* [docs/PRIVACY.md](docs/PRIVACY.md) — threat model and exactly what is stored
+* [docs/PRIVACY_AND_SECURITY.md](docs/PRIVACY_AND_SECURITY.md) — threat model and exactly what is stored
 * [docs/DICTIONARIES.md](docs/DICTIONARIES.md) — data sources, licences, formats, how to extend
 * [docs/AUDIT.md](docs/AUDIT.md) — production audit: every defect found, how it was fixed, what is left
 * [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) — per-field behaviour and the manual host-app matrix
 * [docs/TESTING.md](docs/TESTING.md) — what the tests cover, performance, manual compatibility matrix
-* [docs/ROADMAP.md](docs/ROADMAP.md) — what is next, in priority order
+* [docs/ROADMAP.md](docs/ROADMAP.md) — waves, acceptance criteria, what is next
+* [docs/PRODUCT_AUDIT.md](docs/PRODUCT_AUDIT.md) — product audit against the brief, decisions (package name), baselines
+* [docs/FEATURE_STATUS.md](docs/FEATURE_STATUS.md) — every feature classified: verified / incomplete / missing
+* [docs/COMPETITIVE_ANALYSIS.md](docs/COMPETITIVE_ANALYSIS.md) — Gboard, SwiftKey, Apple, Sanskrit apps; where VaakBoard leads and lags
+* [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md) — ivory/terracotta tokens, type, components
 
-No licence has been chosen for this repository yet; `NOTICE` lists third-party data. Pick a licence before accepting contributions.
+Licensed under the **Apache License 2.0** (`LICENSE`). Third-party data keeps its own licence — see `NOTICE` (the Hindi frequency
+list `hindi_freq.tsv` is CC-BY-SA-4.0).

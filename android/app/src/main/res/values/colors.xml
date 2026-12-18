@@ -1,2 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources><color name="ic_launcher_background">#1F5FD6</color></resources>
+<resources>
+    <!-- docs/DESIGN_SYSTEM.md: terracotta accent, ivory surface (values-night: umber) -->
+    <color name="ic_launcher_background">#AD4A26</color>
+    <color name="vaak_page">#FFF3EBDF</color>
+    <color name="vaak_accent">#FFAD4A26</color>
+</resources>

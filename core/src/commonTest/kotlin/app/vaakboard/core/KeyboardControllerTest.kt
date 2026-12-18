@@ -94,7 +94,9 @@ class KeyboardControllerTest {
     @Test fun languageKeySwitchesModesAndRelabelsTheSpaceBar() {
         val r = Rigged(); val before = r.c.modeLabel
         r.tap("mode"); assertTrue(r.c.modeLabel != before)
-        assertEquals(InputMode.SANSKRIT, r.c.session.settings.mode)
+        // the key cycles in InputMode.displayOrder (संस्कृतम् · हिन्दी · English · IAST · देवनागरी), the same order as the pills
+        val order = InputMode.displayOrder
+        assertEquals(order[(order.indexOf(InputMode.HINDI) + 1) % order.size], r.c.session.settings.mode)
     }
 
     @Test fun suggestionsAreReadableAndPickable() {

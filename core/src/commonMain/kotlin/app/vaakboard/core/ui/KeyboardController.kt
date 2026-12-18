@@ -255,7 +255,7 @@ class KeyboardController(
     /** Lets the shell stamp time for double-tap-Shift detection. */
     fun setNow(ms: Long) { nowHint = ms }
 
-    private fun enabledModes() = InputMode.entries.filter { it in settings.enabledModes }.ifEmpty { listOf(InputMode.HINDI) }
+    private fun enabledModes() = InputMode.displayOrder.filter { it in settings.enabledModes }.ifEmpty { listOf(InputMode.HINDI) }
 
     private fun stepMode(dir: Int) {
         val modes = enabledModes(); val i = modes.indexOf(session.settings.mode).let { if (it < 0) 0 else it }

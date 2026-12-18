@@ -88,28 +88,35 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
         val editor = AndroidEditor({ currentInputConnection }, { currentInfo })
         val gateway: EditorGateway = if (settings.compatibilityMode) CompatEditor(editor) else editor
         val engine = TransliterationEngine(user = user)
-        val predictor = PredictionEngine.bundled(user)
-        warmPredictor = predictor
+        Lexicons.bundled.nonBlocking = true
+        val predictor = PredictionEngine.bundled(user).also { it.nonBlocking = true }
+        background { predictor.preload() }                 // corpora and n-grams build off the main thread, for every rebuilt session
         session = InputSession(
             gateway, engine, predictor, AutoCorrector(user = user), user,
             settings.toSession(SessionSettings()), diagnostics,
         ).also { it.autoCapitalize = settings.autoCapitalize; it.learnFromTyping = settings.learnFromTyping }
     }
 
-    private var warmPredictor: PredictionEngine? = null
-
     /**
      * The dictionaries are read and indexed on first use, which would stall the first keystroke. Start that work now, on
      * background threads (one per dictionary, below normal priority), so it is usually finished before the person types.
      */
     private fun warmUp() {
-        val lex = Lexicons.bundled
-        val predictor = warmPredictor
-        val jobs = listOf<() -> Unit>({ lex.sanskrit }, { lex.hindi }, { lex.names; lex.english }, { predictor?.preload() })
-        for (job in jobs) Thread {
-            try { job() } catch (_: Throwable) { /* the engines load again, and degrade, on first use */ }
-        }.apply { isDaemon = true; name = "vaakboard-warmup"; priority = Thread.NORM_PRIORITY - 1 }.start()
+        // The main thread never waits for a dictionary: until a group is loaded it reads as empty (rules still transliterate),
+        // and prediction stays quiet. Waiting here was an ANR on slow phones (PRODUCT_AUDIT §6).
+        Lexicons.bundled.nonBlocking = true
+        val started = SystemClock.uptimeMillis()
+        val remaining = java.util.concurrent.atomic.AtomicInteger(Lexicons.bundled.preloadJobs().size)
+        for (job in Lexicons.bundled.preloadJobs()) background {
+            job()
+            // timing only — never text: lets a slow device be diagnosed with `adb logcat -s VaakBoard`
+            if (remaining.decrementAndGet() == 0) android.util.Log.i("VaakBoard", "dictionaries ready in ${SystemClock.uptimeMillis() - started} ms")
+        }
     }
+
+    private fun background(job: () -> Unit) = Thread {
+        try { job() } catch (_: Throwable) { /* the engines load again, and degrade, on first use */ }
+    }.apply { isDaemon = true; name = "vaakboard-warmup"; priority = Thread.NORM_PRIORITY - 1 }.start()
 
     override fun onCreateInputView(): View {
         viewWidthDp = 0f                                  // a rotated or resized window re-measures; never reuse the old orientation's width
@@ -147,7 +154,7 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
         val kind = attribute?.let { FieldKindMapper.fieldKind(it.inputType, it.imeOptions) } ?: FieldKind.NO_SUGGESTIONS
         session.fieldKind = kind
         session.incognito = attribute?.let { FieldKindMapper.isIncognito(it.imeOptions) } ?: false
-        fieldCtx = FieldLayoutContext(kind, attribute?.let { FieldKindMapper.enterAction(it.imeOptions) } ?: app.vaakboard.core.privacy.EnterAction.RETURN, settings.scholarMode, settings.devanagariHints)
+        fieldCtx = FieldLayoutContext(kind, attribute?.let { FieldKindMapper.enterAction(it.imeOptions) } ?: app.vaakboard.core.privacy.EnterAction.RETURN, settings.scholarMode, hintsFor(kind))
         // The system restarts input in the same field often (WebViews, rotation, password reveal). That must not throw away
         // the layer, the open panel or the shift state the person just chose.
         val sameKind = restarting && kind == lastFieldKind
@@ -232,6 +239,8 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
 
     override fun modeLabels(): List<String> = enabledModes().map { it.nativeLabel }
 
+    override fun onModePill(index: Int) { feedback.key(null); enabledModes().getOrNull(index)?.let { setMode(it) } }
+
     override fun onOutputs(outputs: List<GestureOutput>) {
         for (o in outputs) when (o) {
             is GestureOutput.Press -> { if (downFeedbackGiven) downFeedbackGiven = false else feedback.key(o.action); press(o.action) }
@@ -282,7 +291,7 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
     // ---- modes -------------------------------------------------------------------------------------------------------------
 
     private fun enabledModes(): List<InputMode> =
-        InputMode.entries.filter { it in settings.enabledModes }.ifEmpty { listOf(InputMode.HINDI) }
+        InputMode.displayOrder.filter { it in settings.enabledModes }.ifEmpty { listOf(InputMode.HINDI) }
 
     private fun stepMode(dir: Int) {
         val modes = enabledModes(); val i = modes.indexOf(session.settings.mode).let { if (it < 0) 0 else it }
@@ -294,6 +303,9 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
         layer = defaultLayer(); shift.reset()
         refreshLayout()
     }
+
+    /** Devanagari hints on keys only where the keys can type Devanagari (not in e-mail, URL, password or number fields). */
+    private fun hintsFor(kind: FieldKind) = settings.devanagariHints && FieldPolicy.of(kind, false).transliterate
 
     private fun defaultLayer() = if (session.settings.mode == InputMode.DEVANAGARI) Layer.INSCRIPT else Layer.ALPHA
 
@@ -310,7 +322,7 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
         }
         session.autoCapitalize = settings.autoCapitalize
         session.learnFromTyping = settings.learnFromTyping
-        fieldCtx = fieldCtx.copy(scholar = settings.scholarMode, devanagariHints = settings.devanagariHints)
+        fieldCtx = fieldCtx.copy(scholar = settings.scholarMode, devanagariHints = hintsFor(fieldCtx.field))
         clipboard.enabled = settings.clipboardHistory; clipboard.ttlMs = settings.clipboardMinutes * 60_000L
     }
 
@@ -355,7 +367,14 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
             }
         }
         keyboard.strip = items
-        keyboard.tip = if (keyboard.strip.isEmpty() && settings.predictions && store.tipsShown < TIPS.size * 3) TIPS[(store.tipsShown / 3) % TIPS.size] else null
+        val modes = enabledModes()
+        // pills only where switching language means something: not in password, e-mail, URL or number fields
+        keyboard.modePills = if (FieldPolicy.of(session.fieldKind, session.incognito).transliterate) modes.map { it.nativeLabel } else emptyList()
+        keyboard.activePill = modes.indexOf(session.settings.mode)
+        // The idle strip shows the language pills. Discovery tips appear only where there are no pills to show.
+        // (no tips in phone, e-mail, URL, number or password fields: language tips mean nothing there)
+        keyboard.tip = if (keyboard.strip.isEmpty() && keyboard.modePills.size < 2 && modes.size >= 2 && FieldPolicy.of(session.fieldKind, session.incognito).transliterate &&
+            settings.predictions && store.tipsShown < TIPS.size * 3) TIPS[(store.tipsShown / 3) % TIPS.size] else null
     }
 
     private fun showPanel(p: Panel) {
@@ -476,7 +495,7 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
             "Try: namaste mera naam abhishek hai",
             "Hold a key for ā ī ū ṛ ś ṣ ṃ ḥ",
             "Slide on the space bar to move the cursor",
-            "Tap 🌐 to switch Hindi · Sanskrit · English · IAST",
+            "Slide on the language key to switch quickly",
         )
     }
 }

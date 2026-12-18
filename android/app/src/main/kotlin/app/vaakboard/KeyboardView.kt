@@ -46,6 +46,8 @@ class KeyboardView(context: Context) : View(context) {
         /** A finger touched a key: haptics and sound fire now, not when it lifts — the first 50 ms decide how responsive a keyboard feels. */
         fun onKeyDown(key: app.vaakboard.core.layout.KeyDef)
         fun onViewWidth(widthDp: Float)
+        /** A language pill in the idle strip was tapped: [index] into [modePills]. */
+        fun onModePill(index: Int)
     }
 
     var listener: Listener? = null
@@ -63,6 +65,12 @@ class KeyboardView(context: Context) : View(context) {
             invalidate(); a11y.invalidateRoot()
         }
     var tip: String? = null
+    /** Language pills shown in the strip when there is nothing to suggest (संस्कृतम् · हिन्दी · English · IAST · देवनागरी). */
+    var modePills: List<String> = emptyList()
+        set(v) { if (v != field) { field = v; invalidate(); a11y.invalidateRoot() } }
+    var activePill = -1
+        set(v) { if (v != field) { field = v; invalidate(); a11y.invalidateRoot() } }
+    private val pillsShown get() = strip.isEmpty() && tip == null && modePills.size > 1
     var keyPreview = true
     var shiftMode = 0                       // 0 off, 1 once, 2 lock
     var gestureConfig = GestureConfig()
@@ -211,6 +219,7 @@ class KeyboardView(context: Context) : View(context) {
         else if (items.size > 1) { icon.color = p.secondaryLabel; Icons.draw(canvas, if (dropdownOpen) "chevron_up" else "chevron_down", width - btnW / 2f, h / 2f, h * 0.17f, icon) }
 
         val regionL = btnW; val regionR = width - btnW
+        if (pillsShown) { drawPills(canvas, h, regionL, regionR, p); return }
         if (items.isEmpty()) {
             tip?.let { text.color = p.secondaryLabel; text.typeface = Typeface.DEFAULT; text.textSize = min(h * 0.34f, 15f * sp); drawFitted(canvas, it, width / 2f, h / 2f + text.textSize * 0.35f, regionR - regionL - 8f * d, text) }
             chipCount = 0; return
@@ -234,6 +243,31 @@ class KeyboardView(context: Context) : View(context) {
         canvas.restore()
         // soft edge hint that more suggestions are off-screen
         if (stripContent > regionR - regionL + stripScroll + 1f) { fill.color = p.stripBackground; fill.alpha = 200; canvas.drawRect(regionR - 14f * d, 0f, regionR, h - d, fill); fill.alpha = 255 }
+    }
+
+    /** The language pills: the active mode filled terracotta, the others outlined, all evenly spread across the strip. */
+    private fun drawPills(canvas: Canvas, h: Float, regionL: Float, regionR: Float, p: Palette) {
+        chipCount = 0
+        val gap = 6f * d
+        val pillH = h - 14f * d
+        val w = (regionR - regionL - gap * (modePills.size + 1)) / modePills.size
+        text.textSize = min(h * 0.33f, 15f * sp)
+        for ((i, label) in modePills.withIndex()) {
+            val x = regionL + gap + i * (w + gap)
+            rect.set(x, 7f * d, x + w, 7f * d + pillH)
+            nextChipRect(rect)
+            val active = i == activePill
+            val r = pillH / 2f
+            if (active) { fill.color = p.accent; canvas.drawRoundRect(rect, r, r, fill) }
+            else {
+                fill.color = p.key; canvas.drawRoundRect(rect, r, r, fill)
+                fill.style = Paint.Style.STROKE; fill.strokeWidth = 1f * d; fill.color = p.divider
+                canvas.drawRoundRect(rect, r, r, fill); fill.style = Paint.Style.FILL
+            }
+            text.color = if (active) p.onAccent else p.label
+            text.typeface = if (active) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            drawFitted(canvas, label, rect.centerX(), rect.centerY() + text.textSize * 0.35f, w - 8f * d, text)
+        }
     }
 
     private fun drawChip(canvas: Canvas, r: RectF, label: String, item: StripItem, p: Palette) {
@@ -395,7 +429,8 @@ class KeyboardView(context: Context) : View(context) {
             if (x > width - btnW) return RIGHT_BTN
             if (dropdownOpen) return NONE
         }
-        for (i in 0 until minOf(chipCount, strip.size)) if (chipRects[i].contains(x, y)) return i
+        val n = if (pillsShown) minOf(chipCount, modePills.size) else minOf(chipCount, strip.size)
+        for (i in 0 until n) if (chipRects[i].contains(x, y)) return i
         return NONE
     }
 
@@ -403,7 +438,7 @@ class KeyboardView(context: Context) : View(context) {
         when (target) {
             LEFT_BTN -> listener?.onOutputs(listOf(GestureOutput.Press(KeyAction.GoPanel(Panel.CLIPBOARD))))
             RIGHT_BTN -> if (strip.isEmpty()) listener?.onOutputs(listOf(GestureOutput.Press(KeyAction.Voice))) else if (strip.size > 1) dropdownOpen = !dropdownOpen
-            else -> strip.getOrNull(target)?.let { dropdownOpen = false; listener?.onStripPick(it) }
+            else -> if (pillsShown) listener?.onModePill(target) else strip.getOrNull(target)?.let { dropdownOpen = false; listener?.onStripPick(it) }
         }
     }
 
@@ -444,7 +479,7 @@ class KeyboardView(context: Context) : View(context) {
         override fun getVisibleVirtualViews(ids: MutableList<Int>) {
             val lay = layout ?: return
             ids.add(leftId); ids.add(rightId)
-            for (i in 0 until minOf(chipCount, strip.size)) ids.add(chipBase + i)
+            for (i in 0 until minOf(chipCount, if (pillsShown) modePills.size else strip.size)) ids.add(chipBase + i)
             if (!dropdownOpen) for (i in lay.keys.indices) ids.add(i)
         }
 
@@ -460,7 +495,8 @@ class KeyboardView(context: Context) : View(context) {
                 }
                 id >= chipBase -> {
                     val i = id - chipBase
-                    node.contentDescription = strip.getOrNull(i)?.let { "Suggestion: ${it.text}" } ?: ""
+                    node.contentDescription = if (pillsShown) modePills.getOrNull(i)?.let { "Language: $it" + if (i == activePill) ", selected" else "" } ?: ""
+                        else strip.getOrNull(i)?.let { if (it.kind == StripKind.SANDHI) "Join with sandhi: ${it.text}" else "Suggestion: ${it.text}" } ?: ""
                     val r = if (i < chipCount) chipRects[i] else null
                     if (r != null) node.setBoundsInParent(android.graphics.Rect(r.left.toInt(), r.top.toInt(), r.right.toInt(), r.bottom.toInt()))
                     else node.setBoundsInParent(android.graphics.Rect(0, 0, 1, 1))

@@ -16,6 +16,14 @@ Enter honours the app's IME action (Go / Search / Send / Next / Done); multiline
 composing region ignored by the host · host never reports a composing region · no surrounding text available · cursor moved by tapping
 mid-word · selection replaced on typing · host throws mid-word · fall-back mode that never uses a composing region (Settings → Compatibility mode).
 
+## Verified on the Android 14 emulator (Dec 2026)
+| app / field | result |
+|---|---|
+| VaakBoard's own test field (plain text) | composing, candidates, commit, pills, Sanskrit/IAST, sandhi pick ✓ |
+| Contacts → name | letters, pills, Enter = "Next" ✓ |
+| Contacts → phone | number layer, no pills/tips ✓ |
+| Contacts → e-mail | Latin only, `@` key, no Devanagari hints, no pills ✓ (`naman@g` typed as is) |
+
 ## Must be verified by hand on a device (not yet done by the author)
 | App / field | What to check |
 |---|---|

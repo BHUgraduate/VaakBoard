@@ -11,8 +11,8 @@ android {
         applicationId = "app.vaakboard.keyboard"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
     }
 
     // Release signing: set VAAKBOARD_KEYSTORE (path), VAAKBOARD_KEYSTORE_PASSWORD, VAAKBOARD_KEY_ALIAS, VAAKBOARD_KEY_PASSWORD to sign with

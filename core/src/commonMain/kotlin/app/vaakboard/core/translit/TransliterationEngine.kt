@@ -81,8 +81,15 @@ class TransliterationEngine(
             Triple(if (sanskritFirst) lexicons.hindi else lexicons.sanskrit, 0.0, if (sanskritFirst) true else stripSchwa),
             Triple(lexicons.names, -0.05, true),   // proper nouns rank below common words at equal distance
         )
+        // A word known only from the subtitle corpus (tag "corpus" alone) is weak evidence against an English reading: corpora
+        // are full of English written in Devanagari (ई for "I", मीटिंग for "meeting"). Curated words keep their full weight.
+        val englishWeight = if (ctx.mixedLanguage) lexicons.english.get(roman.lowercase())?.let { lexicons.english.weight(it) } ?: 0.0 else 0.0
         for ((lex, bonus, strip) in pools)
-            for (m in lex.lookupRoman(fine, maxDistanceFor(fine), 6, strip, schwaCost)) add(fromLexicon(m, bonus, Source.LEXICON, lex.weight(m.entry)))
+            for (m in lex.lookupRoman(fine, maxDistanceFor(fine), 6, strip, schwaCost)) {
+                var c = fromLexicon(m, bonus, Source.LEXICON, lex.weight(m.entry))
+                if (englishWeight > 0.0 && m.entry.tags == CORPUS_ONLY) c = c.copy(score = c.score - CORPUS_ENGLISH_COST * englishWeight)
+                add(c)
+            }
 
         // 3. deterministic rules (always available)
         val agreeing = out[ruleText]
@@ -123,7 +130,9 @@ class TransliterationEngine(
     private fun latinCandidate(roman: String, ctx: TranslitContext, topDevScore: Double): Candidate {
         val lower = roman.lowercase()
         val pref = user?.languagePreference(lower) ?: 0
-        val eng = lexicons.english.get(lower)
+        // While the Indic dictionaries are still loading (keyboard just started), English evidence alone must not outvote the
+        // spelling rules — otherwise "te" would stay Latin in Sanskrit mode for the first seconds. Rules decide until then.
+        val eng = if (lexicons.nonBlocking && !lexicons.ready) null else lexicons.english.get(lower)
         var s = Double.NEGATIVE_INFINITY
         if (eng != null) {
             val w = lexicons.english.weight(eng)
@@ -141,6 +150,7 @@ class TransliterationEngine(
         } else if (isAcronymOrIdentifier(roman)) {
             s = 5.0
         }
+        if (isAcronymOrIdentifier(roman)) s = maxOf(s, 5.0)      // NASA, abc123: Latin even when a Devanagari word matches
         if (pref > 0) s = maxOf(s, topDevScore + 0.3 * pref)
         if (pref < 0 && s > Double.NEGATIVE_INFINITY) s -= 0.5 * -pref
         // A word with no English reading stays available as a manual choice, ranked last.
@@ -150,6 +160,8 @@ class TransliterationEngine(
 
     companion object {
         const val RULE_SCORE = -0.08
+        private val CORPUS_ONLY = setOf("corpus")
+        private const val CORPUS_ENGLISH_COST = 0.9
         private const val PRUNE_GAP = 0.8
         private const val AGREEMENT_BONUS = 0.12
         private const val GEMINATE_COST = 0.9

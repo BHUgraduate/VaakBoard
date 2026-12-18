@@ -21,16 +21,35 @@ class Lexicons(
     constructor(hindi: Lexicon, sanskrit: Lexicon, names: Lexicon, english: Lexicon) :
         this(lazyOf(hindi), lazyOf(sanskrit), lazyOf(names), lazyOf(english))
 
-    /** Each group is read and indexed on first use, so constructing [Lexicons] (and the engines holding it) costs nothing. */
-    val hindi: Lexicon get() = hindiGroup.value
-    val sanskrit: Lexicon get() = sanskritGroup.value
-    val names: Lexicon get() = namesGroup.value
-    val english: Lexicon get() = englishGroup.value
+    /**
+     * When true (the keyboard's main thread), a group that is still loading reads as empty instead of making the caller wait for
+     * the loading thread: transliteration then falls back to its rules for those few hundred milliseconds rather than freezing
+     * the keyboard (an ANR on slow phones). Tests and the companion app leave it false and get the full, blocking behaviour.
+     */
+    @kotlin.concurrent.Volatile var nonBlocking: Boolean = false
 
-    /** Loads every group now. Call from a background thread at start-up so the first keystroke finds them ready. */
-    fun preload() { hindi; sanskrit; names; english }
+    private fun read(group: Lazy<Lexicon>, name: String): Lexicon =
+        if (nonBlocking && !group.isInitialized()) emptyGroup(name) else group.value
+
+    /** Each group is read and indexed on first use, so constructing [Lexicons] (and the engines holding it) costs nothing. */
+    val hindi: Lexicon get() = read(hindiGroup, "hindi")
+    val sanskrit: Lexicon get() = read(sanskritGroup, "sanskrit")
+    val names: Lexicon get() = read(namesGroup, "names")
+    val english: Lexicon get() = read(englishGroup, "english")
+
+    /** True once every group is loaded and indexed. */
+    val ready: Boolean get() = hindiGroup.isInitialized() && sanskritGroup.isInitialized() && namesGroup.isInitialized() && englishGroup.isInitialized()
+
+    /** Loads every group now, blocking. Call from a background thread at start-up so the first keystroke finds them ready. */
+    fun preload() { preloadJobs().forEach { it() } }
+
+    /** One blocking loader per group, so a shell can load them on parallel background threads. */
+    fun preloadJobs(): List<() -> Unit> = listOf({ hindiGroup.value }, { sanskritGroup.value }, { namesGroup.value }, { englishGroup.value })
 
     companion object {
+        private val EMPTY: Map<String, Lexicon> by lazy { listOf("hindi", "sanskrit", "names", "english").associateWith { Lexicon(it, emptyList(), indexRoman = it != "english") } }
+        private fun emptyGroup(name: String): Lexicon = EMPTY.getValue(name)
+
         const val MANIFEST = "lexicon/manifest.tsv"
 
         val bundled: Lexicons by lazy { fromManifest(Resources.readText(MANIFEST)) }      // cheap: the manifest only

@@ -202,6 +202,16 @@ class InputSession(
 
     fun pick(item: StripItem) = safely("pick") {
         val space = if (settings.autoSpaceAfterPick) " " else ""
+        if (roman.isNotEmpty() && item.kind == StripKind.SANDHI) {
+            val prev = sandhiPrevious()
+            if (prev != null) {
+                editor.setComposing("")                            // drop the word being typed …
+                editor.deleteBefore(prev.length + 1)               // … and the previous word with its space
+                editor.commit(item.text + space)
+                if (learning) user.learnWord(item.text)
+                last = null; resetBuffers(); return@safely
+            }
+        }
         if (roman.isNotEmpty()) {
             val r = roman.toString()
             val top = defaultCandidate()
@@ -426,11 +436,13 @@ class InputSession(
         if (english.isEmpty()) return
         val w = english.toString()
         var text = w; var from: String? = null
-        if (policy.autocorrect) {
+        val expansion = user.shortcutFor(w)                     // personal text shortcuts work in English mode too
+        if (expansion != null) text = expansion
+        else if (policy.autocorrect) {
             corrector.level = settings.autocorrect
             corrector.correctEnglish(w)?.let { from = w; text = it.replacement }
         }
-        if (learning && from == null) user.recordHistory(text, w)
+        if (learning && from == null && expansion == null) user.recordHistory(text, w)
         editor.commit(text + trailing)
         last = CommitRecord(w, text, trailing, from, true, emptyList())
         resetBuffers()
@@ -447,6 +459,14 @@ class InputSession(
             if (out.size >= MAX_CANDIDATES) break
             if (c.isLatin && c.score < -2.0 && c !== def) continue     // never offered unless plausible English or chosen
             add(StripItem(c.text, if (c.isLatin) StripKind.LATIN else StripKind.CANDIDATE, isDefault = i == 0))
+        }
+        // Sanskrit: offer the previous word and this one joined by sandhi, right after the default reading
+        if (settings.mode == InputMode.SANSKRIT && policy.suggest) {
+            val lead = ordered.firstOrNull { !it.isLatin }?.text
+            val prev = sandhiPrevious()
+            if (lead != null && prev != null) app.vaakboard.core.grammar.Sandhi.join(prev, lead)?.let { joined ->
+                if (out.size < limit && out.none { it.text == joined }) out.add(minOf(1, out.size), StripItem(joined, StripKind.SANDHI))
+            }
         }
         if (out.none { it.kind == StripKind.LATIN } && settings.mixedLanguage) add(StripItem(roman.toString(), StripKind.LATIN))
         // words this person has typed before that start like what is being typed
@@ -478,6 +498,14 @@ class InputSession(
         if (ctx.prefix.isNotEmpty()) user.historyFor(ctx.prefix, 5).forEach { out += StripItem(it.text, StripKind.PREDICTION) }
         predictor.predict(PredictionContext(ctx.previousWords, ctx.prefix, lang()), limit).forEach { out += StripItem(it.text, StripKind.PREDICTION) }
         return out.distinctBy { it.text }.take(limit)
+    }
+
+    /** The Devanagari word just before the one being composed, if exactly one space separates them (else null). */
+    private fun sandhiPrevious(): String? {
+        val before = beforeComposing()
+        if (!before.endsWith(" ") || before.endsWith("  ")) return null
+        val word = before.dropLast(1).takeLastWhile { !it.isWhitespace() }
+        return word.takeIf { it.isNotEmpty() && it.all { c -> Dev.isWordChar(c) } }
     }
 
     private fun lang() = if (settings.mode == InputMode.SANSKRIT) PredictLang.SANSKRIT else PredictLang.HINDI

@@ -5,3 +5,6 @@ build/
 local.properties
 .kotlin/
 *.xcuserstate
+__pycache__/
+*.pyc
+hs_err_pid*.log

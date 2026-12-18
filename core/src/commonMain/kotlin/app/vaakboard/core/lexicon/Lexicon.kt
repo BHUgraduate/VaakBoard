@@ -131,7 +131,15 @@ class Lexicon(val name: String, entries: List<LexEntry>, indexRoman: Boolean = t
         /** Merge lists; when a word appears twice the higher frequency wins. */
         fun merge(name: String, vararg parts: Lexicon): Lexicon {
             val best = LinkedHashMap<String, LexEntry>()
-            for (l in parts) for (e in l.entries()) { val p = best[e.word]; if (p == null || p.freq < e.freq) best[e.word] = e }
+            // the higher frequency wins, but tags are united: a corpus frequency must not strip a curated word's grammar tags
+            for (l in parts) for (e in l.entries()) {
+                val p = best[e.word]
+                best[e.word] = when {
+                    p == null -> e
+                    p.tags == e.tags -> if (p.freq < e.freq) e else p
+                    else -> (if (p.freq < e.freq) e else p).copy(tags = p.tags + e.tags)
+                }
+            }
             return Lexicon(name, best.values.toList())
         }
 

@@ -110,6 +110,8 @@ class UserDictionary(var learningEnabled: Boolean = true) {
     }
     fun customFor(roman: String): String? = custom[RomanFold.fine(roman)]
     fun removeCustomTransliteration(roman: String) { custom.remove(RomanFold.fine(roman)); rev++ }
+    /** Folded Roman key → output, for the dictionary screen. */
+    fun allCustomTransliterations(): Map<String, String> = custom
 
     fun addShortcut(trigger: String, expansion: String) { shortcuts[trigger.lowercase()] = expansion; rev++ }
     fun removeShortcut(trigger: String) { shortcuts.remove(trigger.lowercase()); rev++ }
@@ -212,6 +214,11 @@ class UserDictionary(var learningEnabled: Boolean = true) {
                 }
             } catch (_: Exception) { /* skip malformed line */ }
         }
+        // An imported file obeys the same budgets as learning does, however large it is.
+        var guard = 0
+        while (words.size > MAX_WORDS && words.values.any { !it.explicit } && guard++ < 50) evictWords()
+        while (history.size > MAX_HISTORY && guard++ < 100) evictHistory()
+        trimBigrams()
         touch()
         return ok
     }

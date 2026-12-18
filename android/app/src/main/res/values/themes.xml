@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- docs/DESIGN_SYSTEM.md: the companion app opens on ivory (umber at night), with no system action bar. -->
+    <style name="Theme.Vaak" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+        <item name="android:windowBackground">@color/vaak_page</item>
+        <item name="android:colorAccent">@color/vaak_accent</item>
+        <item name="android:statusBarColor">@color/vaak_page</item>
+        <item name="android:navigationBarColor">@color/vaak_page</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>
