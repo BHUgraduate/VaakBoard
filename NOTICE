@@ -1,3 +1,9 @@
+VaakBoard
+Copyright 2026 Abhishek Sharma and VaakBoard contributors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE). This applies to the code and to the hand-written data.
+Third-party data keeps its own licence, listed below.
+
 VaakBoard bundles the following third-party data.
 
 English word list (core/src/main/resources/lexicon/english.tsv)
@@ -6,3 +12,12 @@ English word list (core/src/main/resources/lexicon/english.tsv)
 
 All other lexicons, corpora, and rules in this repository (Hindi, Sanskrit, names, phrases, verb paradigms) were written
 for VaakBoard. They are small seed data meant to be replaced or extended; see docs/DICTIONARIES.md.
+
+Hindi word frequencies (core/src/commonMain/resources/lexicon/hindi_freq.tsv)
+  Derived from "FrequencyWords" by Hermit Dave (https://github.com/hermitdave/FrequencyWords), content/2018/hi/hi_full.txt,
+  itself built from the OpenSubtitles 2018 corpus (http://opus.nlpl.eu/OpenSubtitles2018.php; P. Lison and J. Tiedemann,
+  "OpenSubtitles2016: Extracting Large Parallel Corpora from Movie and TV Subtitles", LREC 2016).
+  Licence of the content: Creative Commons Attribution-ShareAlike 4.0 (CC-BY-SA-4.0,
+  https://creativecommons.org/licenses/by-sa/4.0/). Changes: words filtered (Devanagari only, structurally valid, count >= 5,
+  spelling variants of curated words removed) and counts rescaled to 1..1000 by tools/import_frequency.py.
+  hindi_freq.tsv is therefore distributed under CC-BY-SA-4.0; the rest of VaakBoard is not affected.

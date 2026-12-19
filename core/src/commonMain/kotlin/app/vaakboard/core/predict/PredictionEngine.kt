@@ -1,5 +1,6 @@
 package app.vaakboard.core.predict
 
+import app.vaakboard.core.lexicon.LexEntry
 import app.vaakboard.core.lexicon.Lexicon
 import app.vaakboard.core.lexicon.Lexicons
 import app.vaakboard.core.personal.UserDictionary
@@ -48,17 +49,37 @@ class Ranker(private val weights: Map<String, Double>) {
 }
 
 class PredictionEngine(
-    private val sources: List<CandidateSource>,
+    private val sourceProvider: Lazy<List<CandidateSource>>,
     private val ranker: Ranker = Ranker.DEFAULT,
-    private val english: Lexicon? = null,
+    private val englishProvider: Lazy<Lexicon?> = lazyOf(null),
+    /** Whether the data the sources index is loaded; see [nonBlocking]. */
+    private val dataReady: () -> Boolean = { true },
 ) {
+    constructor(sources: List<CandidateSource>, ranker: Ranker = Ranker.DEFAULT, english: Lexicon? = null) :
+        this(lazyOf(sources), ranker, lazyOf(english))
+
+    private val sources by sourceProvider
+    private val english by englishProvider
+
+    /**
+     * On the keyboard's main thread: while the models or dictionaries are still loading in the background, predict nothing
+     * rather than wait (or build lasting indexes from a half-loaded dictionary). Suggestions appear as soon as loading ends.
+     */
+    @kotlin.concurrent.Volatile var nonBlocking: Boolean = false
+
+    private val usable: Boolean get() = !nonBlocking || (sourceProvider.isInitialized() && englishProvider.isInitialized() && dataReady())
+
+    /** Builds the models now (reads the corpora). Call from a background thread at start-up. */
+    fun preload() { sources; english }
+
     fun englishCompletions(prefix: String, limit: Int): List<String> =
-        english?.completions(prefix.lowercase(), limit)?.map { e ->
+        if (!usable) emptyList() else english?.completions(prefix.lowercase(), limit)?.map { e ->
             if (prefix.firstOrNull()?.isUpperCase() == true) e.word.replaceFirstChar { it.uppercase() } else e.word
         } ?: emptyList()
 
     /** Never throws: a failing source is skipped so a bug in one model cannot take typing down. */
     fun predict(ctx: PredictionContext, limit: Int = 5): List<Suggestion> {
+        if (!usable) return emptyList()
         val hits = ArrayList<Hit>()
         for (s in sources) try { hits += s.suggest(ctx, limit * 3) } catch (_: Exception) { }
         return ranker.rank(hits.filter { it.word.isNotEmpty() && it.word != ctx.prefix }, limit)
@@ -66,13 +87,17 @@ class PredictionEngine(
 
     companion object {
         fun bundled(user: UserDictionary? = null, lexicons: Lexicons = Lexicons.bundled): PredictionEngine {
-            val hi = NgramModel.fromResource("corpus/hindi.txt")
-            val sa = NgramModel.fromResource("corpus/sanskrit.txt")
-            val list = mutableListOf<CandidateSource>(
-                NgramSource(hi, sa), PhraseSource(), GrammarSource(lexicons), LexiconSource(lexicons), CompoundSource(lexicons),
-            )
-            if (user != null) list.add(0, UserSource(user))
-            return PredictionEngine(list, Ranker.DEFAULT, lexicons.english)
+            val sources = lazy {
+                val hi = NgramModel.fromResources("corpus/hindi.txt", "corpus/hindi_common.txt")
+                val sa = NgramModel.fromResources("corpus/sanskrit.txt", "corpus/sanskrit_basic.txt")
+                val list = mutableListOf<CandidateSource>(
+                    NgramSource(hi, sa), PhraseSource(), GrammarSource(lexicons), LexiconSource(lexicons), CompoundSource(lexicons),
+                )
+                if (user != null) list.add(0, UserSource(user))
+                list.toList()
+            }
+            // the English provider must not capture the placeholder a non-blocking read returns: wait for the real group
+            return PredictionEngine(sources, Ranker.DEFAULT, lazy { lexicons.preloadJobs()[3](); lexicons.english }, dataReady = { lexicons.ready })
         }
     }
 }
@@ -111,25 +136,66 @@ class PhraseSource(private val phrases: List<List<String>> = defaultPhrases()) :
     }
 }
 
-/** Case/verb-aware continuation: ranks lexicon words by how plausible their class is after the previous word. */
+/**
+ * Case/verb-aware continuation: ranks lexicon words by how plausible their grammatical class is after the previous word.
+ * Candidates come from indexes (a prefix range, or the most frequent words of each class), never from a scan of the whole
+ * lexicon, so the cost does not grow with the dictionary.
+ */
 class GrammarSource(private val lexicons: Lexicons) : CandidateSource {
     override val id = "grammar"
+    private val lex get() = lexicons.sanskrit
+    private val classCache = HashMap<LexEntry, Map<GClass, Double>>()
+
+    private fun classesOf(e: LexEntry): Map<GClass, Double> =
+        classCache.getOrPut(e) { Morphology.fromTags(e.tags).ifEmpty { Morphology.classify(e.word) } }
+
+    private val verbs: List<LexEntry> by lazy { lex.entries().filter { GClass.VERB in classesOf(it) }.sortedByDescending { it.freq } }
+
+    /** The most frequent words of each class — the candidates when there is no prefix to narrow by. */
+    private val topByClass: Map<GClass, List<LexEntry>> by lazy {
+        val m = HashMap<GClass, MutableList<LexEntry>>()
+        for (e in lex.entries().sortedByDescending { it.freq }) for (c in classesOf(e).keys) {
+            val l = m.getOrPut(c) { ArrayList() }
+            if (l.size < PER_CLASS) l += e
+        }
+        m
+    }
+
     override fun suggest(ctx: PredictionContext, limit: Int): List<Hit> {
         if (ctx.language != PredictLang.SANSKRIT) return emptyList()
         val prev = ctx.previousWords.lastOrNull()
         val dist = Morphology.nextClass(prev?.let { Morphology.classify(it, lexicons.sanskrit) })
-        val lex = lexicons.sanskrit
+        val person = prev?.let { personEndings(it) }
+        val pool: Collection<LexEntry> =
+            if (ctx.prefix.isNotEmpty()) lex.completions(ctx.prefix, PREFIX_POOL)
+            else dist.entries.filter { it.value >= 0.05 }.flatMapTo(LinkedHashSet<LexEntry>()) { topByClass[it.key].orEmpty() }.also { pool ->
+                // agreement needs the verbs with the right ending even when they are rare
+                if (person != null) verbs.filter { v -> person.any { v.word.endsWith(it) } }.take(PER_CLASS).forEach { pool += it }
+            }
         val out = ArrayList<Hit>()
-        for (e in lex.entries()) {
-            if (!e.word.startsWith(ctx.prefix) || e.word == prev) continue
-            val classes = Morphology.fromTags(e.tags).ifEmpty { Morphology.classify(e.word) }
+        for (e in pool) {
+            if (e.word == prev || !e.word.startsWith(ctx.prefix)) continue
             var p = 0.0
-            for ((c, w) in classes) p += w * (dist[c] ?: 0.0)
+            for ((c, w) in classesOf(e)) p += w * (dist[c] ?: 0.0)
             if ("cmp" in e.tags) p *= 0.3
+            if (person != null && GClass.VERB in classesOf(e)) p *= if (person.any { e.word.endsWith(it) }) 1.8 else 0.55   // subject–verb agreement
             if (p > 0) out += Hit(e.word, (p * (0.35 + 0.65 * lex.weight(e))).coerceAtMost(1.0), id)
         }
         return out.sortedByDescending { it.score }.take(limit)
     }
+
+    /** Verb endings that agree with a pronoun subject (present tense): अहम् → -मि, त्वम् → -सि, सः → -ति, ते → -न्ति … */
+    private fun personEndings(prev: String): List<String>? = when (prev) {
+        "अहम्", "अहं" -> listOf("मि")
+        "वयम्" -> listOf("मः", "मसि")
+        "त्वम्" -> listOf("सि")
+        "यूयम्" -> listOf("थ")
+        "सः", "सा", "एषः", "एषा", "कः", "का", "यः", "या", "भवान्" -> listOf("ति", "ते", "स्ति")
+        "ते", "ताः", "एते", "एताः", "के", "काः", "ये", "याः" -> listOf("न्ति", "न्ते", "सन्ति")
+        else -> null
+    }
+
+    private companion object { const val PER_CLASS = 40; const val PREFIX_POOL = 120 }
 }
 
 class LexiconSource(private val lexicons: Lexicons) : CandidateSource {

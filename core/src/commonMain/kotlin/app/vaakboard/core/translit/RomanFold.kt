@@ -23,7 +23,9 @@ object RomanFold {
         "w" to "v", "z" to "j", "f" to "ph", "q" to "k", "x" to "ks",
     )
 
-    fun fine(input: String): String {
+    fun fine(input: String): String = collapse(foldRaw(input))
+
+    private fun foldRaw(input: String): String {
         var s = UnicodeText.normalize(input.lowercase())
         if (Dev.containsDevanagari(s)) s = DevanagariToIast.convert(s, keepFinalSchwa = true).lowercase()
         val sb = StringBuilder()
@@ -36,7 +38,18 @@ object RomanFold {
             if (c in 'a'..'z' || c in '0'..'9') sb.append(c)
             i++
         }
-        return collapse(sb)
+        return sb.toString()
+    }
+
+    /**
+     * How many consonants are doubled in [input]: "uttar" and "उत्तर" → 1, "utar" and "उतरा" → 0. Hindi spelling distinguishes
+     * them (उत्तर vs उतरा), so lexicon ranking charges for a mismatch even though the fold treats them alike.
+     */
+    fun geminates(input: String): Int {
+        val f = foldRaw(input)
+        var n = 0
+        for (k in 1 until f.length) if (f[k] == f[k - 1] && f[k] !in "aeiou") n++
+        return n
     }
 
     /** "Schwa-free" skeleton used for candidate retrieval. */

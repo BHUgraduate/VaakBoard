@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <!-- a key cap with a danda (।) on it: speech → thought → script -->
-    <path android:fillColor="#FFFFFF" android:pathData="M30,34h48a8,8 0,0 1,8 8v24a8,8 0,0 1,-8 8H30a8,8 0,0 1,-8 -8V42a8,8 0,0 1,8 -8z" />
-    <path android:fillColor="#1F5FD6" android:pathData="M51,42h6v24h-6z" />
+    <!-- an ivory key cap with a terracotta danda (।) on it: speech → thought → script -->
+    <path android:fillColor="#F3EBDF" android:pathData="M30,34h48a8,8 0,0 1,8 8v24a8,8 0,0 1,-8 8H30a8,8 0,0 1,-8 -8V42a8,8 0,0 1,8 -8z" />
+    <path android:fillColor="#AD4A26" android:pathData="M51,42h6v24h-6z" />
 </vector>

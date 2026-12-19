@@ -23,7 +23,7 @@ class AutoCorrector(
     private val user: UserDictionary? = null,
     var level: CorrectionLevel = CorrectionLevel.NORMAL,
 ) {
-    private val segmenter = CompoundSegmenter(lexicons)
+    private val segmenter by lazy { CompoundSegmenter(lexicons) }
 
     fun correctDevanagari(word: String, sanskritMode: Boolean): Correction? {
         if (level == CorrectionLevel.OFF || word.length < 4) return null
@@ -53,7 +53,7 @@ class AutoCorrector(
         val w = word.lowercase()
         if (w in lexicons.english || user?.contains(word) == true || user?.isProtected(word) == true) return null
         if (word.any { it.isDigit() } || word.drop(1).any { it.isUpperCase() }) return null
-        val cands = lexicons.english.entries().filter { kotlin.math.abs(it.word.length - w.length) <= 1 && oneEdit(w, it.word) }
+        val cands = (w.length - 1..w.length + 1).flatMap { lexicons.english.withLength(it) }.filter { oneEdit(w, it.word) }
         val best = cands.maxByOrNull { it.freq } ?: return null
         if (cands.size > 1 && cands.count { it.freq * 3 > best.freq } > 1) return null
         val fixed = if (word[0].isUpperCase()) best.word.replaceFirstChar { it.uppercase() } else best.word
@@ -65,14 +65,29 @@ class AutoCorrector(
         if (user != null && (user.contains(word) || user.isProtected(word))) return true
         if (word.any { Dev.isVedicMark(it) || it == Dev.AVAGRAHA || Dev.isDigit(it) || !(Dev.isDevanagari(it) || it == Dev.ZWJ || it == Dev.ZWNJ) }) return true
         if (segmenter.isPlausibleCompound(word)) return true
+        if (isSandhiVariantOfKnownWord(word)) return true
         if (word.length > 12) return true                       // long words are overwhelmingly compounds/names
         if (sanskritMode && SANSKRIT_ENDINGS.any { word.endsWith(it) }) return word.length > 6
+        return false
+    }
+
+    /**
+     * Sanskrit words change their last sound next to the following word (धियः → धियो, तत् → तद्, तम् → तं). Such a form is a
+     * different spelling of a word we know, not a typo of some neighbour, so it is protected.
+     */
+    private fun isSandhiVariantOfKnownWord(word: String): Boolean {
+        for ((surface, pausa) in FINAL_SANDHI) {
+            if (!word.endsWith(surface)) continue
+            if (lexicons.isKnownDevanagari(word.dropLast(surface.length) + pausa)) return true
+        }
         return false
     }
 
     private fun oneEdit(a: String, b: String) = codePointEditDistanceIsOne(a, b)
 
     companion object {
+        /** (form before a voiced sound or vowel, form in isolation) for word-final sounds. */
+        private val FINAL_SANDHI = listOf("ो" to "ः", "ोऽ" to "ः", "र्" to "ः", "ं" to "म्", "द्" to "त्", "ग्" to "क्", "ड्" to "ट्", "ब्" to "प्", "ज्" to "क्", "श्" to "ः", "स्" to "ः")
         private val SANSKRIT_ENDINGS = listOf("ः", "म्", "ेन", "स्य", "ाय", "ात्", "ति", "न्ति", "ाः")
     }
 }

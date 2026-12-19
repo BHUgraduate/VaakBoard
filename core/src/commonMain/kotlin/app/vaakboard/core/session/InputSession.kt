@@ -38,6 +38,9 @@ class InputSession(
     var incognito: Boolean = false
         set(v) { field = v; applyPolicy() }
     var autoCapitalize: Boolean = true
+    /** The person's "Learn from my typing" switch; the field policy can only restrict it further. */
+    var learnFromTyping: Boolean = true
+        set(v) { field = v; applyPolicy() }
 
     private val policy: FieldPolicy get() = FieldPolicy.of(fieldKind, incognito)
     private val direct: Boolean get() = !policy.transliterate
@@ -46,12 +49,17 @@ class InputSession(
     private var candidates: List<Candidate> = emptyList()
     private var forcedDefault: Candidate? = null
     private var composingShown = ""
+    /** Text before the word being composed. It cannot change while the word is open, so it is read from the editor once. */
+    private var wordBase: String? = null
+    private var wordCtx: WordContext? = null
     private val english = StringBuilder()
     private var last: CommitRecord? = null
 
     /** Everything typed since the last whitespace, exactly as typed — lets an e-mail or URL be restored to Latin. */
     private val tokenRaw = StringBuilder()
     private var latinRun = false
+
+    private class WordContext(val prev: PrevScript, val englishRun: Boolean, val extracted: ContextExtractor.Extracted)
 
     private data class CommitRecord(
         val roman: String, val committed: String, val trailing: String,
@@ -66,9 +74,12 @@ class InputSession(
         val SCHEMES = setOf("http", "https", "ftp", "file", "mailto")
         const val NEAR_TIE = 0.45
         const val MAX_CANDIDATES = 6
+        val WHITESPACE = Regex("\\s+")
     }
 
-    private fun applyPolicy() { user.learningEnabled = policy.learn }
+    private val learning: Boolean get() = policy.learn && learnFromTyping
+
+    private fun applyPolicy() { user.learningEnabled = learning }
 
     /** True while a Roman word is being composed (the shell uses it to tell its own edits from the user moving the cursor). */
     val isComposing: Boolean get() = roman.isNotEmpty() || english.isNotEmpty()
@@ -122,11 +133,15 @@ class InputSession(
                 english.setLength(english.length - 1)
                 if (english.isEmpty()) clearComposing() else { composingShown = english.toString(); editor.setComposing(composingShown) }
             }
-            else -> if (!revertLastCommit()) {
-                val n = UnicodeText.backspaceLength(editor.textBefore(16)).coerceAtLeast(1)
-                editor.deleteBefore(n); last = null; tokenRaw.clear()
-            }
+            else -> if (!revertLastCommit()) deleteBackward()
         }
+    }
+
+    /** One logical unit back (see [UnicodeText.backspaceLength]); if the host exposes no text, let it delete by its own rules. */
+    private fun deleteBackward() {
+        val before = editor.textBefore(16)
+        if (before.isEmpty()) editor.deleteBackwardKey() else editor.deleteBefore(UnicodeText.backspaceLength(before).coerceAtLeast(1))
+        last = null; tokenRaw.clear()
     }
 
     /** Delete back to the start of the previous word (swipe-left-on-delete gesture). */
@@ -138,6 +153,29 @@ class InputSession(
         while (i > 0 && !before[i - 1].isWhitespace()) i--
         val n = before.length - i
         if (n > 0) editor.deleteBefore(n)
+    }
+
+    /**
+     * The editor reported a selection change (our own edits report too). Ends the composition only on strong evidence:
+     * a selected range, a host-reported composing region whose end is not the cursor, or — for hosts that never report
+     * a region — surrounding text that no longer ends with what we are composing. A host that merely stays silent about
+     * the composing region must not cut a word in half.
+     */
+    fun onHostSelectionUpdate(selStart: Int, selEnd: Int, hostComposingStart: Int, hostComposingEnd: Int) = safely("selection") {
+        if (!isComposing) return@safely
+        val external = when {
+            selStart != selEnd -> true
+            hostComposingStart >= 0 -> selStart != hostComposingEnd
+            else -> !compositionIntact()
+        }
+        if (external) onExternalCursorMove()
+    }
+
+    /** True while the editor still shows our composing text right before the cursor. Unknown (no text exposed) counts as intact. */
+    fun compositionIntact(): Boolean {
+        if (composingShown.isEmpty()) return true
+        val b = editor.textBefore(composingShown.length)
+        return b.isEmpty() || b == composingShown
     }
 
     /** The user moved the cursor or tapped elsewhere: composition must end where it is. */
@@ -164,6 +202,16 @@ class InputSession(
 
     fun pick(item: StripItem) = safely("pick") {
         val space = if (settings.autoSpaceAfterPick) " " else ""
+        if (roman.isNotEmpty() && item.kind == StripKind.SANDHI) {
+            val prev = sandhiPrevious()
+            if (prev != null) {
+                editor.setComposing("")                            // drop the word being typed …
+                editor.deleteBefore(prev.length + 1)               // … and the previous word with its space
+                editor.commit(item.text + space)
+                if (learning) user.learnWord(item.text)
+                last = null; resetBuffers(); return@safely
+            }
+        }
         if (roman.isNotEmpty()) {
             val r = roman.toString()
             val top = defaultCandidate()
@@ -171,13 +219,13 @@ class InputSession(
             else if (top?.isLatin == true && item.kind == StripKind.CANDIDATE) user.recordLanguageChoice(r, false)
             val alts = candidates
             val prevWord = previousWord(beforeComposing())
-            if (policy.learn) user.recordHistory(item.text, r)
+            if (learning) user.recordHistory(item.text, r)
             editor.commit(item.text + space)
             if (item.kind != StripKind.LATIN) learnSequence(item.text, prevWord)
             last = CommitRecord(r, item.text, space, null, item.kind == StripKind.LATIN, alts)
             resetBuffers()
         } else if (english.isNotEmpty()) {
-            if (policy.learn) user.recordHistory(item.text, english.toString())
+            if (learning) user.recordHistory(item.text, english.toString())
             editor.commit(item.text + space); resetBuffers(); last = null
         } else {
             val ctx = ContextExtractor.fromTextBefore(editor.textBefore(120))
@@ -280,13 +328,9 @@ class InputSession(
     }
 
     private fun computeCandidates(r: String): List<Candidate> {
-        val before = beforeComposing()
-        val toks = before.split(Regex("\\s+")).filter { it.isNotEmpty() }
-        fun script(t: String) = if (Dev.containsDevanagari(t)) PrevScript.DEVANAGARI else if (t.any { it.isLetter() }) PrevScript.LATIN else PrevScript.NONE
-        val prev = if (before.isNotEmpty() && !before.last().isWhitespace() || toks.isNotEmpty()) toks.lastOrNull()?.let(::script) ?: PrevScript.NONE else PrevScript.NONE
-        val run = toks.size >= 2 && toks.takeLast(2).all { script(it) == PrevScript.LATIN }
+        val wc = wordContext()
         val style = if (settings.mode == InputMode.HINDI) TranslitStyle.HINDI else TranslitStyle.SANSKRIT
-        val ctx = TranslitContext(style, settings.mixedLanguage, prev, run, forceLatin = false)
+        val ctx = TranslitContext(style, settings.mixedLanguage, wc.prev, wc.englishRun, forceLatin = false)
         val base = engine.candidates(r, ctx, 8)
         if (settings.mode != InputMode.IAST) return base
         val hasIast = r.any { it in "āīūṛṝḷḹṅñṭḍṇśṣṃṁḥ" } || r.contains('̐')
@@ -315,7 +359,7 @@ class InputSession(
         val alts = candidates
         val nearTie = !chosen.isLatin && alts.any { it.isLatin && it.score > -1.0 && it.score >= chosen.score - NEAR_TIE }
         val prevWord = previousWord(beforeComposing())
-        if (policy.learn && user.shortcutFor(r) == null) user.recordHistory(if (chosen.isLatin) r else text, r)
+        if (learning && user.shortcutFor(r) == null) user.recordHistory(if (chosen.isLatin) r else text, r)
         val flipPrev = chosen.isLatin && user.shortcutFor(r) == null && isUnambiguouslyEnglish(alts) && canFlipPrevious()
         if (flipPrev) {
             val prev = last!!
@@ -342,7 +386,7 @@ class InputSession(
     private fun previousWord(textBefore: String): String? = ContextExtractor.fromTextBefore(textBefore + " ").previousWords.lastOrNull()
 
     private fun learnSequence(word: String, prev: String?) {
-        if (!policy.learn || word.any { !Dev.isDevanagari(it) }) return
+        if (!learning || word.any { !Dev.isDevanagari(it) }) return
         user.learnWord(word)
         if (prev != null) user.learnPair(prev, word)
     }
@@ -392,11 +436,13 @@ class InputSession(
         if (english.isEmpty()) return
         val w = english.toString()
         var text = w; var from: String? = null
-        if (policy.autocorrect) {
+        val expansion = user.shortcutFor(w)                     // personal text shortcuts work in English mode too
+        if (expansion != null) text = expansion
+        else if (policy.autocorrect) {
             corrector.level = settings.autocorrect
             corrector.correctEnglish(w)?.let { from = w; text = it.replacement }
         }
-        if (policy.learn && from == null) user.recordHistory(text, w)
+        if (learning && from == null && expansion == null) user.recordHistory(text, w)
         editor.commit(text + trailing)
         last = CommitRecord(w, text, trailing, from, true, emptyList())
         resetBuffers()
@@ -414,13 +460,21 @@ class InputSession(
             if (c.isLatin && c.score < -2.0 && c !== def) continue     // never offered unless plausible English or chosen
             add(StripItem(c.text, if (c.isLatin) StripKind.LATIN else StripKind.CANDIDATE, isDefault = i == 0))
         }
+        // Sanskrit: offer the previous word and this one joined by sandhi, right after the default reading
+        if (settings.mode == InputMode.SANSKRIT && policy.suggest) {
+            val lead = ordered.firstOrNull { !it.isLatin }?.text
+            val prev = sandhiPrevious()
+            if (lead != null && prev != null) app.vaakboard.core.grammar.Sandhi.join(prev, lead)?.let { joined ->
+                if (out.size < limit && out.none { it.text == joined }) out.add(minOf(1, out.size), StripItem(joined, StripKind.SANDHI))
+            }
+        }
         if (out.none { it.kind == StripKind.LATIN } && settings.mixedLanguage) add(StripItem(roman.toString(), StripKind.LATIN))
         // words this person has typed before that start like what is being typed
         if (policy.suggest) for (h in user.historyFor(roman.toString(), 6)) add(StripItem(h.text, StripKind.COMPLETION))
         if (settings.predictions && policy.suggest && settings.mode != InputMode.IAST) {
             val lead = ordered.firstOrNull { !it.isLatin }?.text
             if (lead != null) {
-                val ctx = ContextExtractor.fromTextBefore(beforeComposing())
+                val ctx = wordContext().extracted
                 for (p in predictor.predict(PredictionContext(ctx.previousWords, lead, lang()), 8)) add(StripItem(p.text, StripKind.COMPLETION))
             }
         }
@@ -446,13 +500,30 @@ class InputSession(
         return out.distinctBy { it.text }.take(limit)
     }
 
+    /** The Devanagari word just before the one being composed, if exactly one space separates them (else null). */
+    private fun sandhiPrevious(): String? {
+        val before = beforeComposing()
+        if (!before.endsWith(" ") || before.endsWith("  ")) return null
+        val word = before.dropLast(1).takeLastWhile { !it.isWhitespace() }
+        return word.takeIf { it.isNotEmpty() && it.all { c -> Dev.isWordChar(c) } }
+    }
+
     private fun lang() = if (settings.mode == InputMode.SANSKRIT) PredictLang.SANSKRIT else PredictLang.HINDI
 
     // ===== plumbing =================================================================================================
 
-    private fun beforeComposing(): String {
+    private fun beforeComposing(): String = wordBase ?: run {
         val b = editor.textBefore(120)
-        return if (composingShown.isNotEmpty() && b.endsWith(composingShown)) b.dropLast(composingShown.length) else b
+        (if (composingShown.isNotEmpty() && b.endsWith(composingShown)) b.dropLast(composingShown.length) else b).also { wordBase = it }
+    }
+
+    private fun wordContext(): WordContext = wordCtx ?: run {
+        val before = beforeComposing()
+        val toks = before.split(WHITESPACE).filter { it.isNotEmpty() }
+        fun script(t: String) = if (Dev.containsDevanagari(t)) PrevScript.DEVANAGARI else if (t.any { it.isLetter() }) PrevScript.LATIN else PrevScript.NONE
+        val prev = toks.lastOrNull()?.let(::script) ?: PrevScript.NONE
+        val run = toks.size >= 2 && toks.takeLast(2).all { script(it) == PrevScript.LATIN }
+        WordContext(prev, run, ContextExtractor.fromTextBefore(before)).also { wordCtx = it }
     }
 
     private fun flushAll() {
@@ -464,6 +535,7 @@ class InputSession(
 
     private fun resetBuffers() {
         roman.clear(); english.clear(); candidates = emptyList(); forcedDefault = null; composingShown = ""
+        wordBase = null; wordCtx = null
     }
 
     /** Runs [block]; on failure commits whatever Roman text is pending, so nothing typed is ever lost. */

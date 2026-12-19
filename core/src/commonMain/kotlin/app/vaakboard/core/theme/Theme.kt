@@ -20,9 +20,11 @@ data class Palette(
 enum class ThemeChoice { SYSTEM, LIGHT, DARK, OLED, HIGH_CONTRAST }
 
 object Themes {
-    // Warm, calm greys with a single saffron accent — a nod to the script without decoration.
-    val light = Palette("Light", 0xFFE4E1DB.toInt(), 0xFFFFFFFF.toInt(), 0xFFD9D5CC.toInt(), 0xFFCBC7BD.toInt(), 0xFF1B1A17.toInt(), 0xFF5A564E.toInt(), 0xFFB34700.toInt(), 0xFFFFFFFF.toInt(), 0xFFF1EFEA.toInt(), 0xFFB8B3A8.toInt())
-    val dark = Palette("Dark", 0xFF16171A.toInt(), 0xFF33353B.toInt(), 0xFF494C54.toInt(), 0xFF24262B.toInt(), 0xFFF4F3F0.toInt(), 0xFFB9BCC4.toInt(), 0xFFFFB074.toInt(), 0xFF1A0E00.toInt(), 0xFF1E2024.toInt(), 0xFF2C2E33.toInt())
+    // The VaakBoard design system (docs/DESIGN_SYSTEM.md): warm ivory surfaces, terracotta accent, peach for the pressed
+    // state, warm brown-greys for secondary ink. Every pair below is checked against WCAG in PlatformServicesTest.
+    val light = Palette("Ivory", 0xFFF3EBDF.toInt(), 0xFFFFFCF7.toInt(), 0xFFF5DCCB.toInt(), 0xFFE8DCCB.toInt(), 0xFF2B211A.toInt(), 0xFF6E5D50.toInt(), 0xFFAD4A26.toInt(), 0xFFFFFFFF.toInt(), 0xFFFAF5EC.toInt(), 0xFFD8C9B6.toInt())
+    // The same identity at night: warm umber surfaces (not blue-grey), a lighter terracotta that keeps 7:1 on the tray.
+    val dark = Palette("Umber", 0xFF1B1613.toInt(), 0xFF2E2622.toInt(), 0xFF4D372B.toInt(), 0xFF241D1A.toInt(), 0xFFF6EEE4.toInt(), 0xFFC2B1A2.toInt(), 0xFFE8946A.toInt(), 0xFF2A1409.toInt(), 0xFF221C18.toInt(), 0xFF3B302A.toInt())
     val oled = Palette("OLED black", 0xFF000000.toInt(), 0xFF1A1A1C.toInt(), 0xFF2C2C30.toInt(), 0xFF101012.toInt(), 0xFFFFFFFF.toInt(), 0xFFB8BCC6.toInt(), 0xFF6FA0FF.toInt(), 0xFF000000.toInt(), 0xFF0A0A0B.toInt(), 0xFF2C2C30.toInt())
     val highContrast = Palette("High contrast", 0xFF000000.toInt(), 0xFFFFFFFF.toInt(), 0xFFFFE066.toInt(), 0xFFD0D0D0.toInt(), 0xFF000000.toInt(), 0xFF202020.toInt(), 0xFFFFE066.toInt(), 0xFF000000.toInt(), 0xFFFFFFFF.toInt(), 0xFF000000.toInt())
 

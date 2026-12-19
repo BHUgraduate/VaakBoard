@@ -25,10 +25,16 @@ class UserDictionary(var learningEnabled: Boolean = true) {
     private var cachedLexicon: Lexicon? = null
 
     /** A word the person typed, with the Roman letters they typed to get it (so "abhi" can offer "अभिषेक"). */
-    data class HistoryEntry(val text: String, var roman: String, var fineRoman: String, var count: Int, var last: Long)
+    data class HistoryEntry(val text: String, var roman: String, var fineRoman: String, var count: Int, var last: Long) {
+        internal val lower: String = text.lowercase()
+    }
     private val history = LinkedHashMap<String, HistoryEntry>()
 
-    private fun touch() { cachedLexicon = null }
+    private var rev = 0L
+    /** Bumped on every change, so the host can skip writing the file when nothing was learned. */
+    val revision: Long get() = rev
+
+    private fun touch() { cachedLexicon = null; rev++ }
 
     // ---- vocabulary -----------------------------------------------------------------------------------
 
@@ -43,6 +49,12 @@ class UserDictionary(var learningEnabled: Boolean = true) {
         val w = UnicodeText.normalize(word.trim()); if (w.length < 2) return
         val st = words.getOrPut(w) { WordStat(0, false, ++clock) }
         st.count++; st.lastUsed = ++clock; touch()
+        if (words.size > MAX_WORDS) evictWords()
+    }
+
+    private fun evictWords() {
+        val drop = words.entries.filter { !it.value.explicit }.sortedBy { it.value.count * 4L + it.value.lastUsed / 8 }.take(words.size / 10 + 1)
+        for (d in drop) words.remove(d.key)
     }
 
     fun removeWord(word: String) {
@@ -68,6 +80,7 @@ class UserDictionary(var learningEnabled: Boolean = true) {
         e.count++; e.last = ++clock
         if (r != e.roman) { e.roman = r; e.fineRoman = RomanFold.fine(r) }
         if (history.size > MAX_HISTORY) evictHistory()
+        rev++
     }
 
     /** Previously typed words whose text or typed Roman letters start with [typed], best (frequent + recent) first. */
@@ -76,13 +89,13 @@ class UserDictionary(var learningEnabled: Boolean = true) {
         if (t.isEmpty()) return emptyList()
         val f = RomanFold.fine(t)
         return history.values.asSequence()
-            .filter { it.text.lowercase().startsWith(t) || it.roman.startsWith(t) || (f.length >= 2 && it.fineRoman.startsWith(f)) }
+            .filter { it.lower.startsWith(t) || it.roman.startsWith(t) || (f.length >= 2 && it.fineRoman.startsWith(f)) }
             .sortedByDescending { it.count * 3L + it.last / 4 }
             .take(limit).toList()
     }
 
     fun historySize() = history.size
-    fun forgetHistory(text: String) { history.remove(UnicodeText.normalize(text)) }
+    fun forgetHistory(text: String) { history.remove(UnicodeText.normalize(text)); rev++ }
 
     private fun evictHistory() {
         val drop = history.values.sortedBy { it.count * 3L + it.last / 4 }.take(history.size / 10 + 1)
@@ -96,10 +109,12 @@ class UserDictionary(var learningEnabled: Boolean = true) {
         custom[k] = UnicodeText.normalize(output); addWord(output); touch()
     }
     fun customFor(roman: String): String? = custom[RomanFold.fine(roman)]
-    fun removeCustomTransliteration(roman: String) { custom.remove(RomanFold.fine(roman)) }
+    fun removeCustomTransliteration(roman: String) { custom.remove(RomanFold.fine(roman)); rev++ }
+    /** Folded Roman key → output, for the dictionary screen. */
+    fun allCustomTransliterations(): Map<String, String> = custom
 
-    fun addShortcut(trigger: String, expansion: String) { shortcuts[trigger.lowercase()] = expansion }
-    fun removeShortcut(trigger: String) { shortcuts.remove(trigger.lowercase()) }
+    fun addShortcut(trigger: String, expansion: String) { shortcuts[trigger.lowercase()] = expansion; rev++ }
+    fun removeShortcut(trigger: String) { shortcuts.remove(trigger.lowercase()); rev++ }
     fun shortcutFor(trigger: String): String? = shortcuts[trigger.lowercase()]
     fun allShortcuts(): Map<String, String> = shortcuts
 
@@ -109,13 +124,14 @@ class UserDictionary(var learningEnabled: Boolean = true) {
         if (!learningEnabled) return
         val k = roman.lowercase()
         languageChoice[k] = ((languageChoice[k] ?: 0) + if (chosenLatin) 1 else -1).coerceIn(-4, 4)
+        rev++
     }
     /** >0 Latin, <0 Devanagari, 0 unknown. */
     fun languagePreference(roman: String): Int = languageChoice[roman.lowercase()] ?: 0
 
     // ---- autocorrect protection ---------------------------------------------------------------------------
 
-    fun protectFromCorrection(word: String) { neverCorrect += UnicodeText.normalize(word) }
+    fun protectFromCorrection(word: String) { neverCorrect += UnicodeText.normalize(word); rev++ }
     fun isProtected(word: String) = UnicodeText.normalize(word) in neverCorrect
 
     // ---- personal next-word statistics --------------------------------------------------------------------
@@ -125,6 +141,17 @@ class UserDictionary(var learningEnabled: Boolean = true) {
         val m = bigrams.getOrPut(UnicodeText.normalize(prev)) { HashMap() }
         val n = UnicodeText.normalize(next)
         m[n] = (m[n] ?: 0) + 1
+        rev++
+        if (++pairsSinceTrim >= TRIM_EVERY) { pairsSinceTrim = 0; trimBigrams() }
+    }
+    private var pairsSinceTrim = 0
+
+    /** Personal statistics are bounded: when the table outgrows its budget, the rarest continuations go first. */
+    private fun trimBigrams() {
+        var total = 0; for (m in bigrams.values) total += m.size
+        if (total <= MAX_PAIRS) return
+        for (m in bigrams.values) m.entries.removeAll { it.value <= 1 }
+        bigrams.entries.removeAll { it.value.isEmpty() }
     }
     fun nextWords(prev: String): Map<String, Int> = bigrams[UnicodeText.normalize(prev)] ?: emptyMap()
 
@@ -187,11 +214,18 @@ class UserDictionary(var learningEnabled: Boolean = true) {
                 }
             } catch (_: Exception) { /* skip malformed line */ }
         }
+        // An imported file obeys the same budgets as learning does, however large it is.
+        var guard = 0
+        while (words.size > MAX_WORDS && words.values.any { !it.explicit } && guard++ < 50) evictWords()
+        while (history.size > MAX_HISTORY && guard++ < 100) evictHistory()
+        trimBigrams()
         touch()
         return ok
     }
 
-    private companion object { const val MAX_HISTORY = 4000; const val MAX_WORD = 40 }
+    private companion object {
+        const val MAX_HISTORY = 4000; const val MAX_WORD = 40; const val MAX_WORDS = 20000; const val MAX_PAIRS = 30000; const val TRIM_EVERY = 500
+    }
 
     private fun esc(s: String) = s.replace('\t', ' ').replace('\n', ' ')
 }

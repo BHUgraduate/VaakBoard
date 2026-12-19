@@ -4,6 +4,9 @@ import android.content.Context
 import app.vaakboard.core.personal.UserDictionary
 import app.vaakboard.core.settings.KeyboardSettings
 import java.io.File
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * All persistence, all in app-private storage, none of it backed up (see data_extraction_rules.xml).
@@ -22,15 +25,31 @@ class Store(private val context: Context) {
 
     fun loadDictionary(): UserDictionary = UserDictionary().also { d ->
         try { if (dictFile.exists()) d.importTsv(dictFile.readText(Charsets.UTF_8)) } catch (_: Exception) { /* start empty rather than fail */ }
+        savedRevision = d.revision
     }
 
-    /** Atomic: write a temp file, then rename, so a crash mid-write cannot corrupt the dictionary. */
-    fun saveDictionary(d: UserDictionary) {
-        try {
-            val tmp = File(context.filesDir, "user_dictionary.tmp")
-            tmp.writeText(d.exportTsv(), Charsets.UTF_8)
-            if (!tmp.renameTo(dictFile)) { dictFile.delete(); tmp.renameTo(dictFile) }
-        } catch (_: Exception) { /* a failed save must never disturb typing */ }
+    private val io: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "vaakboard-store").apply { isDaemon = true } }
+    @Volatile private var savedRevision = -1L
+
+    /**
+     * Writes the personal dictionary only if something was learned since the last write. The text is produced on the
+     * calling thread (the dictionary is not thread-safe) and written on a background thread, so hiding the keyboard never
+     * waits for the disk. Pass [wait] when the process may be about to end (service destroyed).
+     */
+    fun saveDictionary(d: UserDictionary, wait: Boolean = false) {
+        if (d.revision == savedRevision) return
+        val rev = d.revision
+        val tsv = d.exportTsv()
+        val job = Runnable {
+            try {
+                // Atomic: write a temp file, then rename, so a crash mid-write cannot corrupt the dictionary.
+                val tmp = File(context.filesDir, "user_dictionary.tmp")
+                tmp.writeText(tsv, Charsets.UTF_8)
+                if (!tmp.renameTo(dictFile)) { dictFile.delete(); tmp.renameTo(dictFile) }
+                savedRevision = rev
+            } catch (_: Exception) { savedRevision = -1L /* try again next time; a failed save must never disturb typing */ }
+        }
+        if (wait) { try { io.submit(job).get(2, TimeUnit.SECONDS) } catch (_: Exception) { } } else io.execute(job)
     }
 
     fun recents(key: String): List<String> = prefs.getString("recent_$key", "")!!.split('\u0001').filter { it.isNotEmpty() }
@@ -50,5 +69,5 @@ class Store(private val context: Context) {
     fun markDictionaryDirty() { prefs.edit().putBoolean("dict_dirty", true).apply() }
     fun consumeDictionaryDirty(): Boolean = prefs.getBoolean("dict_dirty", false).also { if (it) prefs.edit().putBoolean("dict_dirty", false).apply() }
 
-    fun eraseEverything(d: UserDictionary) { d.clearAll(); dictFile.delete(); prefs.edit().remove("recent_pinned").remove("recent_emoji").remove("recent_symbols").apply() }
+    fun eraseEverything(d: UserDictionary) { d.clearAll(); savedRevision = d.revision; dictFile.delete(); prefs.edit().remove("recent_pinned").remove("recent_emoji").remove("recent_symbols").apply() }
 }

@@ -10,6 +10,8 @@ data class LexEntry(
     val tags: Set<String>,
     val fine: String,
     val coarse: String,
+    /** Number of doubled consonants in the written form (उत्तर = 1, उतरा = 0). Spelling folds ignore doubling; ranking does not. */
+    val gem: Int = 0,
 )
 
 data class LexMatch(val entry: LexEntry, val distance: Double)
@@ -61,6 +63,9 @@ class Lexicon(val name: String, entries: List<LexEntry>, indexRoman: Boolean = t
                 if (!seen.add(e)) continue
                 val ef = if (stripFinalSchwa) e.fine.removeSuffix("a") else e.fine
                 var d = RomanFold.distance(tf, ef, schwaCost)
+                // Hinglish drops a final nasal (mai/मैं, nahi/नहीं, hu/हूँ) and adds a final h after a vowel (toh/तो): cheap, not free.
+                if (e.word.endsWith('ं') || e.word.endsWith('ँ')) if (ef.endsWith("n")) d = minOf(d, RomanFold.distance(tf, ef.dropLast(1), schwaCost) + 0.1)
+                if (tf.endsWith("h") && tf.length > 2 && tf[tf.length - 2] in "aeiou" && !ef.endsWith("h")) d = minOf(d, RomanFold.distance(tf.dropLast(1), ef, schwaCost) + 0.12)
                 // a typed final "a" is evidence of an -ā ending: kehna is कहना, not कहाँ
                 if (stripFinalSchwa && typedFine.endsWith("a") && !e.fine.endsWith("a")) d += 0.25
                 if (d <= maxDistance) out += LexMatch(e, d)
@@ -82,8 +87,17 @@ class Lexicon(val name: String, entries: List<LexEntry>, indexRoman: Boolean = t
         return found.sortedByDescending { it.freq }.take(limit)
     }
 
-    fun withTag(tag: String, limit: Int = 50): List<LexEntry> =
-        all.asSequence().filter { tag in it.tags }.sortedByDescending { it.freq }.take(limit).toList()
+    private val byLength: Map<Int, List<LexEntry>> by lazy { all.groupBy { it.word.length } }
+    /** Entries whose written form has exactly [length] UTF-16 units (candidate pool for one-edit spelling checks). */
+    fun withLength(length: Int): List<LexEntry> = byLength[length].orEmpty()
+
+    private val byTag = HashMap<String, List<LexEntry>>()
+
+    /** Entries carrying [tag], most frequent first. The (sorted) list per tag is built once, not on every call. */
+    fun withTag(tag: String, limit: Int = 50): List<LexEntry> {
+        val all = byTag.getOrPut(tag) { this.all.filter { tag in it.tags }.sortedByDescending { it.freq } }
+        return if (all.size <= limit) all else all.subList(0, limit)
+    }
 
     companion object {
         fun deleteVariants(key: String): List<String> {
@@ -97,7 +111,7 @@ class Lexicon(val name: String, entries: List<LexEntry>, indexRoman: Boolean = t
             val w = UnicodeText.normalize(word)
             if (!fold) return LexEntry(w, freq, tags, "", "")
             val fine = RomanFold.fine(w)
-            return LexEntry(w, freq, tags, fine, RomanFold.coarse(fine))
+            return LexEntry(w, freq, tags, fine, RomanFold.coarse(fine), RomanFold.geminates(w))
         }
 
         /** TSV: `word<TAB>frequency<TAB>tag,tag`. `#` starts a comment. Frequency and tags are optional. */
@@ -117,7 +131,15 @@ class Lexicon(val name: String, entries: List<LexEntry>, indexRoman: Boolean = t
         /** Merge lists; when a word appears twice the higher frequency wins. */
         fun merge(name: String, vararg parts: Lexicon): Lexicon {
             val best = LinkedHashMap<String, LexEntry>()
-            for (l in parts) for (e in l.entries()) { val p = best[e.word]; if (p == null || p.freq < e.freq) best[e.word] = e }
+            // the higher frequency wins, but tags are united: a corpus frequency must not strip a curated word's grammar tags
+            for (l in parts) for (e in l.entries()) {
+                val p = best[e.word]
+                best[e.word] = when {
+                    p == null -> e
+                    p.tags == e.tags -> if (p.freq < e.freq) e else p
+                    else -> (if (p.freq < e.freq) e else p).copy(tags = p.tags + e.tags)
+                }
+            }
             return Lexicon(name, best.values.toList())
         }
 

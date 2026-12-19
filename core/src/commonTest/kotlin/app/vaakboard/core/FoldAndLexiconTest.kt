@@ -52,6 +52,9 @@ class FoldAndLexiconTest {
         val skipped = setOf("ॐ")
         for (l in listOf(lex.sanskrit, lex.hindi, lex.names)) for (e in l.entries()) {
             val w = e.word
+            // corpus-only words (imported frequency list) are checked for validity, not for the strict rule round-trip:
+            // their romanisation can be ambiguous to the rules (अग्रिम ↔ agrima reads ṛ) and they are reached through the dictionary
+            if (e.tags == setOf("corpus")) { assertTrue(DevanagariValidator.isValid(w), "lexicon entry invalid: $w"); continue }
             if (w in skipped || w.contains('\u093C') || w.contains('\u0901') || w.any { it == '\u0911' || it == '\u090D' || it == '\u091B' || it == '\u0949' || it == '\u0945' }) continue  // छ: IAST "ch" is ambiguous with lenient च
             val iast = DevanagariToIast.convert(w, keepFinalSchwa = true)
             if (Regex("aa|ee|ii|oo|uu").containsMatchIn(iast)) continue    // hiatus (धोओ) reads as one long vowel in lenient input

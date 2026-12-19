@@ -129,3 +129,27 @@ class GestureTest {
         s.tap(5000); assertFalse(s.isUpper)
     }
 }
+
+class PopupGeometryTest {
+    @Test fun everyLongPressPopupFitsEveryWindowWidth() {
+        val fc = app.vaakboard.core.layout.FieldLayoutContext(scholar = true)
+        for (w in listOf(280f, 320f, 360f, 412f)) {
+            for (mode in listOf(app.vaakboard.core.session.InputMode.HINDI, app.vaakboard.core.session.InputMode.SANSKRIT, app.vaakboard.core.session.InputMode.IAST)) {
+                for (shift in listOf(false, true)) {
+                    val def = app.vaakboard.core.layout.Layouts.alpha(mode, shift, true, fc)
+                    val layout = app.vaakboard.core.layout.LayoutEngine.compute(def, app.vaakboard.core.layout.DeviceMetrics(w, 640f))
+                    for (k in layout.keys.filter { it.def.longPress.isNotEmpty() }) {
+                        val c = KeyGestureController({ layout }, { listOf("A", "B", "C") }, GestureConfig())
+                        c.down(k.rect.centerX, k.rect.centerY, 0)
+                        val open = c.tick(600).filterIsInstance<GestureOutput.PopupOpen>().singleOrNull() ?: continue
+                        val tag = "w=$w $mode shift=$shift key=${k.def.id} items=${open.items.size}"
+                        assertTrue(open.anchor.left >= 0f && open.anchor.right <= w + 0.01f, "$tag horizontally outside: ${open.anchor}")
+                        assertTrue(open.anchor.top >= 0f, "$tag above the window")
+                        assertTrue(open.itemWidthDp >= 30f, "$tag items too narrow: ${open.itemWidthDp}")
+                        assertEquals(open.items.size * open.itemWidthDp, open.anchor.width, 0.01f)
+                    }
+                }
+            }
+        }
+    }
+}

@@ -15,6 +15,8 @@ interface EditorGateway {
     fun commit(text: String)
     fun finishComposing()
     fun deleteBefore(n: Int)
+    /** Backspace as a key press, for hosts that do not expose surrounding text (the host then deletes by its own rules). */
+    fun deleteBackwardKey() = deleteBefore(1)
     fun deleteSelection()
     fun moveCursor(delta: Int)
     fun selectRange(start: Int, end: Int)

@@ -48,6 +48,19 @@ class TransliterationEngine(
         fun add(c: Candidate) { val prev = out[c.text]; if (prev == null || prev.score < c.score) out[c.text] = c }
 
         val fine = RomanFold.fine(roman)
+        val typedGem = RomanFold.geminates(roman)
+        val ruleText = rule(roman, ctx.style)
+        // Explicit IAST (ā ṭ ś ṃ …) is a precise transcription: the dictionary may only confirm it, never overrule it
+        // (ṭīkā is टीका, not ठीक; pañca is पञ्च, not पाँच). Either style's reading confirms it — IAST puts no inherent
+        // vowel on a final consonant, so संस्कृतम् (with halant) is as faithful to "saṃskṛtam" as the bare Hindi form.
+        val explicitIast = roman.any { it in IAST_LETTERS }
+        val iastReadings = if (explicitIast) setOf(rule(roman, TranslitStyle.HINDI), rule(roman, TranslitStyle.SANSKRIT)) else emptySet()
+        fun fromLexicon(m: LexMatch, bonus: Double, source: Source, weight: Double): Candidate {
+            var c = scored(m, bonus, source, weight)
+            c = c.copy(score = c.score - GEMINATE_COST * kotlin.math.abs(typedGem - m.entry.gem))
+            if (explicitIast && c.text !in iastReadings) c = c.copy(score = c.score - IAST_MISMATCH_COST)
+            return c
+        }
         val stripSchwa = ctx.style == TranslitStyle.HINDI
         // Hindi writers drop inner schwas all the time (karna ~ karana), Sanskrit writers do not.
         val schwaCost = if (ctx.style == TranslitStyle.HINDI) 0.15 else 0.35
@@ -57,7 +70,7 @@ class TransliterationEngine(
         user?.let { u ->
             val lex = u.asLexicon()
             for (m in lex.lookupRoman(fine, maxDistanceFor(fine), 4, stripSchwa, schwaCost))
-                add(scored(m, 0.4, Source.USER_DICTIONARY, lex.weight(m.entry)))
+                add(fromLexicon(m, 0.4, Source.USER_DICTIONARY, lex.weight(m.entry)))
         }
 
         // 2. bundled dictionaries. Hindi and names are stored with their written (Sanskritised) schwa, but are
@@ -68,11 +81,17 @@ class TransliterationEngine(
             Triple(if (sanskritFirst) lexicons.hindi else lexicons.sanskrit, 0.0, if (sanskritFirst) true else stripSchwa),
             Triple(lexicons.names, -0.05, true),   // proper nouns rank below common words at equal distance
         )
+        // A word known only from the subtitle corpus (tag "corpus" alone) is weak evidence against an English reading: corpora
+        // are full of English written in Devanagari (ई for "I", मीटिंग for "meeting"). Curated words keep their full weight.
+        val englishWeight = if (ctx.mixedLanguage) lexicons.english.get(roman.lowercase())?.let { lexicons.english.weight(it) } ?: 0.0 else 0.0
         for ((lex, bonus, strip) in pools)
-            for (m in lex.lookupRoman(fine, maxDistanceFor(fine), 6, strip, schwaCost)) add(scored(m, bonus, Source.LEXICON, lex.weight(m.entry)))
+            for (m in lex.lookupRoman(fine, maxDistanceFor(fine), 6, strip, schwaCost)) {
+                var c = fromLexicon(m, bonus, Source.LEXICON, lex.weight(m.entry))
+                if (englishWeight > 0.0 && m.entry.tags == CORPUS_ONLY) c = c.copy(score = c.score - CORPUS_ENGLISH_COST * englishWeight)
+                add(c)
+            }
 
         // 3. deterministic rules (always available)
-        val ruleText = rule(roman, ctx.style)
         val agreeing = out[ruleText]
         if (agreeing != null && agreeing.source == Source.LEXICON) {
             // the dictionary and the spelling rules independently read the word the same way: strong evidence
@@ -111,11 +130,15 @@ class TransliterationEngine(
     private fun latinCandidate(roman: String, ctx: TranslitContext, topDevScore: Double): Candidate {
         val lower = roman.lowercase()
         val pref = user?.languagePreference(lower) ?: 0
-        val eng = lexicons.english.get(lower)
+        // While the Indic dictionaries are still loading (keyboard just started), English evidence alone must not outvote the
+        // spelling rules — otherwise "te" would stay Latin in Sanskrit mode for the first seconds. Rules decide until then.
+        val eng = if (lexicons.nonBlocking && !lexicons.ready) null else lexicons.english.get(lower)
         var s = Double.NEGATIVE_INFINITY
         if (eng != null) {
             val w = lexicons.english.weight(eng)
-            s = 0.2 + 0.4 * w
+            // Rare words at the tail of the list (Wikipedia-derived: "uttar", "pradesh") are mostly Indian words in Latin
+            // spelling, not English the writer meant: their evidence is weak, common English words keep their full weight.
+            s = -0.1 + 0.8 * w
             // Context counts in proportion to how English the word really is: "to" follows English readily, "ja" does not.
             when {
                 ctx.englishRun -> s += 0.55 * w
@@ -127,6 +150,7 @@ class TransliterationEngine(
         } else if (isAcronymOrIdentifier(roman)) {
             s = 5.0
         }
+        if (isAcronymOrIdentifier(roman)) s = maxOf(s, 5.0)      // NASA, abc123: Latin even when a Devanagari word matches
         if (pref > 0) s = maxOf(s, topDevScore + 0.3 * pref)
         if (pref < 0 && s > Double.NEGATIVE_INFINITY) s -= 0.5 * -pref
         // A word with no English reading stays available as a manual choice, ranked last.
@@ -136,8 +160,13 @@ class TransliterationEngine(
 
     companion object {
         const val RULE_SCORE = -0.08
+        private val CORPUS_ONLY = setOf("corpus")
+        private const val CORPUS_ENGLISH_COST = 0.9
         private const val PRUNE_GAP = 0.8
         private const val AGREEMENT_BONUS = 0.12
+        private const val GEMINATE_COST = 0.9
+        private const val IAST_MISMATCH_COST = 1.2
+        private const val IAST_LETTERS = "āīūṛṝḷḹṅñṭḍṇśṣṃṁḥ"
 
         /** Letters, combining marks, and the few punctuation characters ITRANS/IAST put inside words. */
         fun isRomanWordChar(c: Char): Boolean =

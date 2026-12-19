@@ -22,6 +22,7 @@ import app.vaakboard.core.gesture.GestureConfig
 import app.vaakboard.core.gesture.GestureOutput
 import app.vaakboard.core.gesture.ShiftState
 import app.vaakboard.core.layout.*
+import app.vaakboard.core.lexicon.Lexicons
 import app.vaakboard.core.personal.UserDictionary
 import app.vaakboard.core.predict.PredictionEngine
 import app.vaakboard.core.privacy.Diagnostics
@@ -63,6 +64,7 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
     private var panel = Panel.NONE
     private var fieldCtx = FieldLayoutContext()
     private var currentInfo: EditorInfo? = null
+    private var lastFieldKind: FieldKind? = null
     private var layoutHeightPx = 0
     private var clipListener: ClipboardManager.OnPrimaryClipChangedListener? = null
     private var pasteFull: String? = null
@@ -77,6 +79,7 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
         emojiRecents.load(store.recents("emoji")); symbolRecents.load(store.recents("symbols"))
         clipboard.loadPinned(store.pinnedClips(), System.currentTimeMillis())
         buildSession()
+        warmUp()
         VoiceBridge.onResult = { insertPendingVoice() }
         updateClipboardListener()
     }
@@ -85,13 +88,38 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
         val editor = AndroidEditor({ currentInputConnection }, { currentInfo })
         val gateway: EditorGateway = if (settings.compatibilityMode) CompatEditor(editor) else editor
         val engine = TransliterationEngine(user = user)
+        Lexicons.bundled.nonBlocking = true
+        val predictor = PredictionEngine.bundled(user).also { it.nonBlocking = true }
+        background { predictor.preload() }                 // corpora and n-grams build off the main thread, for every rebuilt session
         session = InputSession(
-            gateway, engine, PredictionEngine.bundled(user), AutoCorrector(user = user), user,
+            gateway, engine, predictor, AutoCorrector(user = user), user,
             settings.toSession(SessionSettings()), diagnostics,
-        ).also { it.autoCapitalize = settings.autoCapitalize }
+        ).also { it.autoCapitalize = settings.autoCapitalize; it.learnFromTyping = settings.learnFromTyping }
     }
 
+    /**
+     * The dictionaries are read and indexed on first use, which would stall the first keystroke. Start that work now, on
+     * background threads (one per dictionary, below normal priority), so it is usually finished before the person types.
+     */
+    private fun warmUp() {
+        // The main thread never waits for a dictionary: until a group is loaded it reads as empty (rules still transliterate),
+        // and prediction stays quiet. Waiting here was an ANR on slow phones (PRODUCT_AUDIT §6).
+        Lexicons.bundled.nonBlocking = true
+        val started = SystemClock.uptimeMillis()
+        val remaining = java.util.concurrent.atomic.AtomicInteger(Lexicons.bundled.preloadJobs().size)
+        for (job in Lexicons.bundled.preloadJobs()) background {
+            job()
+            // timing only — never text: lets a slow device be diagnosed with `adb logcat -s VaakBoard`
+            if (remaining.decrementAndGet() == 0) android.util.Log.i("VaakBoard", "dictionaries ready in ${SystemClock.uptimeMillis() - started} ms")
+        }
+    }
+
+    private fun background(job: () -> Unit) = Thread {
+        try { job() } catch (_: Throwable) { /* the engines load again, and degrade, on first use */ }
+    }.apply { isDaemon = true; name = "vaakboard-warmup"; priority = Thread.NORM_PRIORITY - 1 }.start()
+
     override fun onCreateInputView(): View {
+        viewWidthDp = 0f                                  // a rotated or resized window re-measures; never reuse the old orientation's width
         keyboard = KeyboardView(this).also { it.listener = this }
         picker = PickerPanel(this).also { it.listener = this; it.visibility = View.GONE }
         feedback = Feedback(keyboard)
@@ -126,17 +154,23 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
         val kind = attribute?.let { FieldKindMapper.fieldKind(it.inputType, it.imeOptions) } ?: FieldKind.NO_SUGGESTIONS
         session.fieldKind = kind
         session.incognito = attribute?.let { FieldKindMapper.isIncognito(it.imeOptions) } ?: false
-        fieldCtx = FieldLayoutContext(kind, attribute?.let { FieldKindMapper.enterAction(it.imeOptions) } ?: app.vaakboard.core.privacy.EnterAction.RETURN, settings.scholarMode, settings.devanagariHints)
-        // Number and phone fields open on the numbers layer; everything else on letters.
-        layer = if (kind == FieldKind.NUMBER || kind == FieldKind.PHONE) Layer.NUMBERS else defaultLayer()
-        panel = Panel.NONE
-        shift.reset()
+        fieldCtx = FieldLayoutContext(kind, attribute?.let { FieldKindMapper.enterAction(it.imeOptions) } ?: app.vaakboard.core.privacy.EnterAction.RETURN, settings.scholarMode, hintsFor(kind))
+        // The system restarts input in the same field often (WebViews, rotation, password reveal). That must not throw away
+        // the layer, the open panel or the shift state the person just chose.
+        val sameKind = restarting && kind == lastFieldKind
+        if (!sameKind) {
+            layer = if (kind == FieldKind.NUMBER || kind == FieldKind.PHONE) Layer.NUMBERS else defaultLayer()
+            panel = Panel.NONE
+            shift.reset()
+        }
+        lastFieldKind = kind
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         reloadIfChangedElsewhere()
-        store.tipsShown = store.tipsShown + 1
+        if (store.tipsShown < TIPS.size * 3) store.tipsShown = store.tipsShown + 1
+        applyTheme()
         pullCurrentClip()
         refreshLayout()
         ui.postDelayed({ insertPendingVoice() }, 250)         // dictation that finished while the editor was away
@@ -164,19 +198,19 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
 
     override fun onUpdateSelection(oSS: Int, oSE: Int, nSS: Int, nSE: Int, cS: Int, cE: Int) {
         super.onUpdateSelection(oSS, oSE, nSS, nSE, cS, cE)
-        // Our own edits also arrive here. A real external move is: we think we are composing, but the editor says the
-        // composing region is gone or the cursor is not at its end.
-        if (session.isComposing && (cS == -1 || nSS != cE || nSS != nSE)) session.onExternalCursorMove()
+        // Our own edits also arrive here; the session decides whether this one is the person moving the cursor.
+        session.onHostSelectionUpdate(nSS, nSE, cS, cE)
         refreshStrip()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (::keyboard.isInitialized) refreshLayout()
+        if (::keyboard.isInitialized) { applyTheme(); refreshLayout() }     // light/dark and orientation can both change here
     }
 
     override fun onDestroy() {
-        session.flush(); store.saveDictionary(user)
+        ui.removeCallbacksAndMessages(null)
+        session.flush(); store.saveDictionary(user, wait = true)
         removeClipboardListener()
         VoiceBridge.onResult = null
         super.onDestroy()
@@ -200,11 +234,16 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
 
     // ---- gestures from the view ------------------------------------------------------------------------------------------
 
+    private var downFeedbackGiven = false
+    override fun onKeyDown(key: KeyDef) { feedback.key(key.action); downFeedbackGiven = true }
+
     override fun modeLabels(): List<String> = enabledModes().map { it.nativeLabel }
+
+    override fun onModePill(index: Int) { feedback.key(null); enabledModes().getOrNull(index)?.let { setMode(it) } }
 
     override fun onOutputs(outputs: List<GestureOutput>) {
         for (o in outputs) when (o) {
-            is GestureOutput.Press -> { feedback.key(o.action); press(o.action) }
+            is GestureOutput.Press -> { if (downFeedbackGiven) downFeedbackGiven = false else feedback.key(o.action); press(o.action) }
             is GestureOutput.CursorMove -> if (settings.spaceCursorSwipe) { session.moveCursor(o.delta); feedback.longPress() }
             is GestureOutput.DeleteWord -> { session.onDeleteWord(); feedback.key(KeyAction.Backspace) }
             is GestureOutput.ModeStep -> stepMode(o.direction)
@@ -252,7 +291,7 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
     // ---- modes -------------------------------------------------------------------------------------------------------------
 
     private fun enabledModes(): List<InputMode> =
-        InputMode.entries.filter { it in settings.enabledModes }.ifEmpty { listOf(InputMode.HINDI) }
+        InputMode.displayOrder.filter { it in settings.enabledModes }.ifEmpty { listOf(InputMode.HINDI) }
 
     private fun stepMode(dir: Int) {
         val modes = enabledModes(); val i = modes.indexOf(session.settings.mode).let { if (it < 0) 0 else it }
@@ -265,6 +304,9 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
         refreshLayout()
     }
 
+    /** Devanagari hints on keys only where the keys can type Devanagari (not in e-mail, URL, password or number fields). */
+    private fun hintsFor(kind: FieldKind) = settings.devanagariHints && FieldPolicy.of(kind, false).transliterate
+
     private fun defaultLayer() = if (session.settings.mode == InputMode.DEVANAGARI) Layer.INSCRIPT else Layer.ALPHA
 
     // ---- layout & theme -------------------------------------------------------------------------------------------------------
@@ -273,17 +315,25 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
         feedback.settings = settings
         keyboard.keyPreview = settings.keyPreview
         keyboard.gestureConfig = GestureConfig(longPressMs = settings.longPressMs.toLong())
-        val dark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        keyboard.palette = Themes.resolve(settings.theme, dark)
+        applyTheme()
         session.settings.apply {
             autocorrect = settings.autocorrect; predictions = settings.predictions; mixedLanguage = settings.mixedLanguage
             smartDanda = settings.smartDanda; devanagariDigits = settings.devanagariDigits
         }
         session.autoCapitalize = settings.autoCapitalize
-        fieldCtx = fieldCtx.copy(scholar = settings.scholarMode, devanagariHints = settings.devanagariHints)
-        root.setBackgroundColor(keyboard.palette.background)
-        styleNavigationBar()
+        session.learnFromTyping = settings.learnFromTyping
+        fieldCtx = fieldCtx.copy(scholar = settings.scholarMode, devanagariHints = hintsFor(fieldCtx.field))
         clipboard.enabled = settings.clipboardHistory; clipboard.ttlMs = settings.clipboardMinutes * 60_000L
+    }
+
+    /** Follows the system light/dark setting live when the theme is "system". */
+    private fun applyTheme() {
+        if (!::keyboard.isInitialized) return
+        val dark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        val palette = Themes.resolve(settings.theme, dark)
+        if (palette !== keyboard.palette) keyboard.palette = palette
+        root.setBackgroundColor(palette.background)
+        styleNavigationBar()
     }
 
     private fun refreshLayout() {
@@ -317,7 +367,14 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
             }
         }
         keyboard.strip = items
-        keyboard.tip = if (keyboard.strip.isEmpty() && settings.predictions && store.tipsShown < TIPS.size * 3) TIPS[(store.tipsShown / 3) % TIPS.size] else null
+        val modes = enabledModes()
+        // pills only where switching language means something: not in password, e-mail, URL or number fields
+        keyboard.modePills = if (FieldPolicy.of(session.fieldKind, session.incognito).transliterate) modes.map { it.nativeLabel } else emptyList()
+        keyboard.activePill = modes.indexOf(session.settings.mode)
+        // The idle strip shows the language pills. Discovery tips appear only where there are no pills to show.
+        // (no tips in phone, e-mail, URL, number or password fields: language tips mean nothing there)
+        keyboard.tip = if (keyboard.strip.isEmpty() && keyboard.modePills.size < 2 && modes.size >= 2 && FieldPolicy.of(session.fieldKind, session.incognito).transliterate &&
+            settings.predictions && store.tipsShown < TIPS.size * 3) TIPS[(store.tipsShown / 3) % TIPS.size] else null
     }
 
     private fun showPanel(p: Panel) {
@@ -438,7 +495,7 @@ class VaakBoardService : InputMethodService(), KeyboardView.Listener, PickerPane
             "Try: namaste mera naam abhishek hai",
             "Hold a key for ā ī ū ṛ ś ṣ ṃ ḥ",
             "Slide on the space bar to move the cursor",
-            "Tap 🌐 to switch Hindi · Sanskrit · English · IAST",
+            "Slide on the language key to switch quickly",
         )
     }
 }

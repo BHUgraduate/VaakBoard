@@ -43,7 +43,11 @@ class KeyboardView(context: Context) : View(context) {
         fun onOutputs(outputs: List<GestureOutput>)
         fun onStripPick(item: StripItem)
         fun modeLabels(): List<String>
+        /** A finger touched a key: haptics and sound fire now, not when it lifts — the first 50 ms decide how responsive a keyboard feels. */
+        fun onKeyDown(key: app.vaakboard.core.layout.KeyDef)
         fun onViewWidth(widthDp: Float)
+        /** A language pill in the idle strip was tapped: [index] into [modePills]. */
+        fun onModePill(index: Int)
     }
 
     var listener: Listener? = null
@@ -52,8 +56,21 @@ class KeyboardView(context: Context) : View(context) {
     var layout: ComputedLayout? = null
         set(v) { field = v; requestLayout(); invalidate(); a11y.invalidateRoot() }
     var strip: List<StripItem> = emptyList()
-        set(v) { field = v; stripScroll = 0f; dropScroll = 0f; if (v.isEmpty() || v.size < 2) dropdownOpen = false; invalidate(); a11y.invalidateRoot() }
+        set(v) {
+            if (v == field) return                                   // identical strip: nothing to redraw, nothing to announce, no scroll reset
+            val sameLead = v.firstOrNull()?.text == field.firstOrNull()?.text
+            field = v
+            if (!sameLead) { stripScroll = 0f; dropScroll = 0f }
+            if (v.size < 2) dropdownOpen = false
+            invalidate(); a11y.invalidateRoot()
+        }
     var tip: String? = null
+    /** Language pills shown in the strip when there is nothing to suggest (संस्कृतम् · हिन्दी · English · IAST · देवनागरी). */
+    var modePills: List<String> = emptyList()
+        set(v) { if (v != field) { field = v; invalidate(); a11y.invalidateRoot() } }
+    var activePill = -1
+        set(v) { if (v != field) { field = v; invalidate(); a11y.invalidateRoot() } }
+    private val pillsShown get() = strip.isEmpty() && tip == null && modePills.size > 1
     var keyPreview = true
     var shiftMode = 0                       // 0 off, 1 once, 2 lock
     var gestureConfig = GestureConfig()
@@ -78,7 +95,12 @@ class KeyboardView(context: Context) : View(context) {
     private var panelTarget = NONE
     private var stripScroll = 0f
     private var dropScroll = 0f
-    private val chipRects = ArrayList<RectF>()
+    private val chipRects = ArrayList<RectF>()          // pooled: grown once, reused every frame
+    private var chipCount = 0
+    private fun nextChipRect(src: RectF): RectF {
+        val r = if (chipCount < chipRects.size) chipRects[chipCount] else RectF().also { chipRects.add(it) }
+        r.set(src); chipCount++; return r
+    }
     private var stripContent = 0f
     private var dropContent = 0f
 
@@ -172,8 +194,7 @@ class KeyboardView(context: Context) : View(context) {
             k.label.length > 2 -> rowPx * 0.28f
             else -> rowPx * 0.38f
         }
-        val label = fit(k.label, rect.width() * 0.88f, text)
-        canvas.drawText(label, rect.centerX(), rect.centerY() + text.textSize * 0.36f, text)
+        drawFitted(canvas, k.label, rect.centerX(), rect.centerY() + text.textSize * 0.36f, rect.width() * 0.88f, text)
         small.textSize = rowPx * 0.22f; small.color = p.secondaryLabel
         k.hint?.let { small.textAlign = Paint.Align.RIGHT; canvas.drawText(it, rect.right - 5f * d, rect.top + small.textSize + 3f * d, small) }
         k.subHint?.let { small.textAlign = Paint.Align.LEFT; small.alpha = 190; canvas.drawText(it, rect.left + 5f * d, rect.top + small.textSize + 3f * d, small); small.alpha = 255 }
@@ -198,22 +219,23 @@ class KeyboardView(context: Context) : View(context) {
         else if (items.size > 1) { icon.color = p.secondaryLabel; Icons.draw(canvas, if (dropdownOpen) "chevron_up" else "chevron_down", width - btnW / 2f, h / 2f, h * 0.17f, icon) }
 
         val regionL = btnW; val regionR = width - btnW
+        if (pillsShown) { drawPills(canvas, h, regionL, regionR, p); return }
         if (items.isEmpty()) {
-            tip?.let { text.color = p.secondaryLabel; text.typeface = Typeface.DEFAULT; text.textSize = min(h * 0.34f, 15f * sp); canvas.drawText(fit(it, regionR - regionL - 8f * d, text), width / 2f, h / 2f + text.textSize * 0.35f, text) }
-            chipRects.clear(); return
+            tip?.let { text.color = p.secondaryLabel; text.typeface = Typeface.DEFAULT; text.textSize = min(h * 0.34f, 15f * sp); drawFitted(canvas, it, width / 2f, h / 2f + text.textSize * 0.35f, regionR - regionL - 8f * d, text) }
+            chipCount = 0; return
         }
         if (dropdownOpen) return                                          // chips are shown in the dropdown instead
         canvas.save(); canvas.clipRect(regionL, 0f, regionR, h)
-        chipRects.clear()
+        chipCount = 0
         text.textSize = min(h * 0.37f, 17f * sp)
         val chipH = h - 12f * d
         var x = regionL + 4f * d - stripScroll
         for ((i, it) in items.withIndex()) {
             text.typeface = if (it.isDefault) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-            val label = fit(it.text, 190f * d, text)
+            val label = ellipsize(it.text, 190f * d, text)
             val w = max(46f * d, text.measureText(label) + 26f * d)
             rect.set(x, 6f * d, x + w, 6f * d + chipH)
-            chipRects.add(RectF(rect))
+            nextChipRect(rect)
             drawChip(canvas, rect, label, it, p)
             x += w + 6f * d
         }
@@ -221,6 +243,31 @@ class KeyboardView(context: Context) : View(context) {
         canvas.restore()
         // soft edge hint that more suggestions are off-screen
         if (stripContent > regionR - regionL + stripScroll + 1f) { fill.color = p.stripBackground; fill.alpha = 200; canvas.drawRect(regionR - 14f * d, 0f, regionR, h - d, fill); fill.alpha = 255 }
+    }
+
+    /** The language pills: the active mode filled terracotta, the others outlined, all evenly spread across the strip. */
+    private fun drawPills(canvas: Canvas, h: Float, regionL: Float, regionR: Float, p: Palette) {
+        chipCount = 0
+        val gap = 6f * d
+        val pillH = h - 14f * d
+        val w = (regionR - regionL - gap * (modePills.size + 1)) / modePills.size
+        text.textSize = min(h * 0.33f, 15f * sp)
+        for ((i, label) in modePills.withIndex()) {
+            val x = regionL + gap + i * (w + gap)
+            rect.set(x, 7f * d, x + w, 7f * d + pillH)
+            nextChipRect(rect)
+            val active = i == activePill
+            val r = pillH / 2f
+            if (active) { fill.color = p.accent; canvas.drawRoundRect(rect, r, r, fill) }
+            else {
+                fill.color = p.key; canvas.drawRoundRect(rect, r, r, fill)
+                fill.style = Paint.Style.STROKE; fill.strokeWidth = 1f * d; fill.color = p.divider
+                canvas.drawRoundRect(rect, r, r, fill); fill.style = Paint.Style.FILL
+            }
+            text.color = if (active) p.onAccent else p.label
+            text.typeface = if (active) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            drawFitted(canvas, label, rect.centerX(), rect.centerY() + text.textSize * 0.35f, w - 8f * d, text)
+        }
     }
 
     private fun drawChip(canvas: Canvas, r: RectF, label: String, item: StripItem, p: Palette) {
@@ -242,17 +289,17 @@ class KeyboardView(context: Context) : View(context) {
         val top = lay.stripHeightDp * d
         fill.color = p.background; canvas.drawRect(0f, top, width.toFloat(), height.toFloat(), fill)
         canvas.save(); canvas.clipRect(0f, top, width.toFloat(), height.toFloat())
-        chipRects.clear()
+        chipCount = 0
         text.textSize = min(lay.stripHeightDp * d * 0.37f, 17f * sp)
         val chipH = lay.stripHeightDp * d - 12f * d
         var x = 10f * d; var y = top + 10f * d - dropScroll
         for (it in strip) {
             text.typeface = if (it.isDefault) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-            val label = fit(it.text, width - 40f * d, text)
+            val label = ellipsize(it.text, width - 40f * d, text)
             val w = max(52f * d, text.measureText(label) + 28f * d)
             if (x + w > width - 10f * d) { x = 10f * d; y += chipH + 8f * d }
             rect.set(x, y, x + w, y + chipH)
-            chipRects.add(RectF(rect))
+            nextChipRect(rect)
             drawChip(canvas, rect, label, it, p)
             x += w + 8f * d
         }
@@ -287,19 +334,25 @@ class KeyboardView(context: Context) : View(context) {
             val sel = i == popupSel
             if (sel) { fill.color = p.accent; canvas.drawRoundRect(rect.left + i * iw + 3f * d, rect.top + 3f * d, rect.left + (i + 1) * iw - 3f * d, rect.bottom - 3f * d, 9f * d, 9f * d, fill) }
             text.color = if (sel) p.onAccent else p.label
-            canvas.drawText(fit(item, iw - 4f * d, text), rect.left + i * iw + iw / 2, rect.centerY() + text.textSize * 0.35f, text)
+            drawFitted(canvas, item, rect.left + i * iw + iw / 2, rect.centerY() + text.textSize * 0.35f, iw - 4f * d, text)
         }
     }
 
-    private fun fit(s: String, maxWidth: Float, paint: Paint): String {
+    /** Text that fits [maxWidth] at the paint's current size, cut with an ellipsis. Never changes the paint. */
+    private fun ellipsize(s: String, maxWidth: Float, paint: Paint): String {
         if (paint.measureText(s) <= maxWidth) return s
+        var n = s.length
+        val dots = paint.measureText("…")
+        while (n > 1 && paint.measureText(s, 0, n) + dots > maxWidth) n--
+        return s.take(n) + "…"
+    }
+
+    /** Draws [s] centred, shrinking it up to 30 % to fit [maxWidth] (then ellipsizing), and restores the paint's size afterwards. */
+    private fun drawFitted(canvas: Canvas, s: String, cx: Float, baseline: Float, maxWidth: Float, paint: Paint) {
         val original = paint.textSize
         while (paint.textSize > original * 0.7f && paint.measureText(s) > maxWidth) paint.textSize *= 0.93f
-        if (paint.measureText(s) <= maxWidth) { return s }
-        var n = s.length
-        while (n > 1 && paint.measureText(s, 0, n) + paint.measureText("…") > maxWidth) n--
+        canvas.drawText(ellipsize(s, maxWidth, paint), cx, baseline - (original - paint.textSize) * 0.36f, paint)
         paint.textSize = original
-        return s.take(n) + "…"
     }
 
     // ---- touch ---------------------------------------------------------------------------------------------------------------
@@ -319,7 +372,7 @@ class KeyboardView(context: Context) : View(context) {
                 val c = KeyGestureController({ layout!! }, { listener?.modeLabels().orEmpty() }, gestureConfig)
                 controllers.put(id, c)
                 val xd = x / d; val yd = y / d
-                LayoutEngine.hitTest(lay, xd, yd)?.let { pressed.put(id, it) }
+                LayoutEngine.hitTest(lay, xd, yd)?.let { pressed.put(id, it); listener?.onKeyDown(it.def) }
                 dispatch(c.down(xd, yd, e.eventTime))
                 removeCallbacks(ticker); post(ticker)
                 invalidate()
@@ -376,7 +429,8 @@ class KeyboardView(context: Context) : View(context) {
             if (x > width - btnW) return RIGHT_BTN
             if (dropdownOpen) return NONE
         }
-        for ((i, r) in chipRects.withIndex()) if (r.contains(x, y) && i < strip.size) return i
+        val n = if (pillsShown) minOf(chipCount, modePills.size) else minOf(chipCount, strip.size)
+        for (i in 0 until n) if (chipRects[i].contains(x, y)) return i
         return NONE
     }
 
@@ -384,7 +438,7 @@ class KeyboardView(context: Context) : View(context) {
         when (target) {
             LEFT_BTN -> listener?.onOutputs(listOf(GestureOutput.Press(KeyAction.GoPanel(Panel.CLIPBOARD))))
             RIGHT_BTN -> if (strip.isEmpty()) listener?.onOutputs(listOf(GestureOutput.Press(KeyAction.Voice))) else if (strip.size > 1) dropdownOpen = !dropdownOpen
-            else -> strip.getOrNull(target)?.let { dropdownOpen = false; listener?.onStripPick(it) }
+            else -> if (pillsShown) listener?.onModePill(target) else strip.getOrNull(target)?.let { dropdownOpen = false; listener?.onStripPick(it) }
         }
     }
 
@@ -425,7 +479,7 @@ class KeyboardView(context: Context) : View(context) {
         override fun getVisibleVirtualViews(ids: MutableList<Int>) {
             val lay = layout ?: return
             ids.add(leftId); ids.add(rightId)
-            for (i in chipRects.indices) if (i < strip.size) ids.add(chipBase + i)
+            for (i in 0 until minOf(chipCount, if (pillsShown) modePills.size else strip.size)) ids.add(chipBase + i)
             if (!dropdownOpen) for (i in lay.keys.indices) ids.add(i)
         }
 
@@ -441,8 +495,9 @@ class KeyboardView(context: Context) : View(context) {
                 }
                 id >= chipBase -> {
                     val i = id - chipBase
-                    node.contentDescription = strip.getOrNull(i)?.let { "Suggestion: ${it.text}" } ?: ""
-                    val r = chipRects.getOrNull(i)
+                    node.contentDescription = if (pillsShown) modePills.getOrNull(i)?.let { "Language: $it" + if (i == activePill) ", selected" else "" } ?: ""
+                        else strip.getOrNull(i)?.let { if (it.kind == StripKind.SANDHI) "Join with sandhi: ${it.text}" else "Suggestion: ${it.text}" } ?: ""
+                    val r = if (i < chipCount) chipRects[i] else null
                     if (r != null) node.setBoundsInParent(android.graphics.Rect(r.left.toInt(), r.top.toInt(), r.right.toInt(), r.bottom.toInt()))
                     else node.setBoundsInParent(android.graphics.Rect(0, 0, 1, 1))
                 }
@@ -467,6 +522,12 @@ class KeyboardView(context: Context) : View(context) {
             return true
         }
     }.also { a11y = it }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(ticker)
+        controllers.clear(); pressed.clear(); panelPointer = -1; preview = null; popup = null
+        super.onDetachedFromWindow()
+    }
 
     override fun dispatchHoverEvent(event: MotionEvent): Boolean = a11y.dispatchHoverEvent(event) || super.dispatchHoverEvent(event)
 

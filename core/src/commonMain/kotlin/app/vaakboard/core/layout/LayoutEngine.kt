@@ -81,7 +81,7 @@ object LayoutEngine {
         val maxFraction = if (landscape) 0.58f else 0.46f
         val maxTotal = m.heightDp * maxFraction - m.insetBottomDp
         val maxKeysInRow = rows.maxOf { it.keys.size }
-        val gap = if (tablet) 8f else if (maxKeysInRow >= 11) 4f else 6f
+        val gap = if (tablet) 8f else if (usableW < 360f) 3f else if (maxKeysInRow >= 11) 4f else 6f      // narrow windows trade gutter for key width
         val baseRow = when {
             tablet && landscape -> 62f
             tablet -> 66f
@@ -90,11 +90,14 @@ object LayoutEngine {
         }
         val scale = prefs.heightScale.coerceIn(0.85f, 1.25f) * (if (prefs.largeKeys) 1.12f else 1f) * sqrt(m.fontScale.coerceIn(1f, 1.6f)).coerceAtMost(1.15f)
         var rowH = baseRow * scale
-        val strip = { r: Float -> (r * 0.82f).coerceIn(38f, 56f) }
+        val strip = { r: Float -> (r * 0.82f).coerceIn(if (landscape && !tablet) 32f else 38f, 56f) }
         fun total(r: Float) = strip(r) + n * r + (n + 1) * gap
-        if (total(rowH) > maxTotal) rowH = max(MIN_KEY_HEIGHT, (maxTotal - (n + 1) * gap - strip(rowH)) / n)
-        // If even the floor does not fit (tiny landscape windows) the floor wins: unusable keys are worse than a tall keyboard.
-        rowH = max(MIN_KEY_HEIGHT, rowH)
+        // A landscape phone has little height to give: its key floor is lower (pitch stays ~40 dp with the gutters), and on very
+        // short windows lower still, so the editor keeps room to show what is being typed.
+        val floor = when { landscape && !tablet && m.heightDp < 340f -> 32f; landscape && !tablet -> 36f; else -> MIN_KEY_HEIGHT }
+        if (total(rowH) > maxTotal) rowH = max(floor, (maxTotal - (n + 1) * gap - strip(rowH)) / n)
+        // If even the floor does not fit the floor wins: unusable keys are worse than a tall keyboard.
+        rowH = max(floor, rowH)
         val stripH = strip(rowH)
 
         // ---- horizontal budget ------------------------------------------------------------------------------

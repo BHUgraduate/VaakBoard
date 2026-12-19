@@ -50,7 +50,12 @@ class CompoundSegmenter(private val lexicons: Lexicons) {
 
     private fun known(part: String, last: Boolean): Boolean {
         for (v in variants(part)) {
-            if (v in lexicons.sanskrit || v in lexicons.hindi || v in lexicons.names) return true
+            // Members come from curated vocabulary only: corpus-only words (tag "corpus" alone) include many short fragments
+            // that would "explain" typos as compounds (धन्यवद = धन्य + वद) and so protect them from correction.
+            for (l in listOf(lexicons.sanskrit, lexicons.hindi, lexicons.names)) {
+                val e = l.get(v) ?: continue
+                if (e.tags != CORPUS_ONLY) return true
+            }
         }
         return false
     }
@@ -71,4 +76,6 @@ class CompoundSegmenter(private val lexicons: Lexicons) {
         if (p.endsWith("न्")) out += p.dropLast(2) + "म्"
         return out
     }
+
+    private companion object { val CORPUS_ONLY = setOf("corpus") }
 }

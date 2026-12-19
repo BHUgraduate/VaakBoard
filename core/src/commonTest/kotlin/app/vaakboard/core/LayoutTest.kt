@@ -33,7 +33,7 @@ class LayoutTest {
             val ctx = "${d.name} fs=$fs ${layer.layer} $hand"
             for (k in l.keys) {
                 assertTrue(k.rect.left >= -0.01f && k.rect.right <= d.w + 0.01f, "$ctx key ${k.def.id} out of window: ${k.rect}")
-                assertTrue(k.rect.height >= LayoutEngine.MIN_KEY_HEIGHT - 0.01f, "$ctx key height ${k.rect.height}")
+                assertTrue(k.rect.height >= (if (m.orientation == Orientation.LANDSCAPE && m.deviceClass == DeviceClass.PHONE) 32f else LayoutEngine.MIN_KEY_HEIGHT) - 0.01f, "$ctx key height ${k.rect.height}")
                 val minW = if (d.w < 360f) 20f else 22f
                 assertTrue(k.rect.width >= minW, "$ctx key ${k.def.id} width ${k.rect.width}")
             }
