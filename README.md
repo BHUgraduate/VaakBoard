@@ -4,6 +4,12 @@
 `saṃskṛtam`, `shaanti`, `jnanam` — and get correct Devanagari. Switch to IAST for scholarly text. Mix in English without
 fighting the keyboard. Nothing you type ever leaves your device.
 
+## Download
+
+**[⬇ Download VaakBoard 0.3.0 (APK, 395 KB)](https://github.com/BHUgraduate/VaakBoard/releases/download/v0.3.0/VaakBoard-0.3.0.apk)** · [all releases](https://github.com/BHUgraduate/VaakBoard/releases)
+
+Android 8.0 or newer. Open the file on your phone, allow your browser or file manager to install unknown apps, then open VaakBoard and follow the two set-up steps. This is a test build signed with a debug key, not a Play Store release.
+
 > **Status: v0.3 — tested engine, Android app run on an emulator, not yet on a physical phone.**
 > The engine (`core/`) has 266 automated tests. The app builds (debug and R8 release) and was exercised on an Android 14 emulator by
 > tapping real keys in real text fields (see `docs/PRODUCT_AUDIT.md` §6–7 and `docs/COMPATIBILITY.md`). Third-party chat and browser
